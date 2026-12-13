@@ -43,9 +43,9 @@ public:
 
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        constexpr int kVisible = 6;
+        constexpr int kVisible = 5;
         scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
-        draw_form(root, 6, 42, 200, 46, kVisible, list, focus_, scroll_, 13);
+        draw_form(root, 6, 42, 204, 50, kVisible, list, focus_, scroll_, 15);
 
         // Timing preview for the selected mode.
         draw_timing(root, 214, 42);
@@ -67,7 +67,7 @@ public:
                 {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
                 {"0-3", "mode"},
                 {"T", "edit TX"},
-                {"X", "xfer", true},
+                {"Spc", "xfer", true},
                 {"Esc", "home"}};
     }
 
@@ -79,7 +79,7 @@ public:
             changed();
             return true;
         }
-        if (key.is('x')) {
+        if (key.code == ' ') {
             transfer();
             return true;
         }

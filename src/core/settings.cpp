@@ -187,6 +187,10 @@ bool load_settings(const std::string& path, Settings& s, std::string& error) {
     s.spi.cs_gpio = to_int(get("spi.cs_gpio"), s.spi.cs_gpio);
     if (has("spi.cs_active_high")) s.spi.cs_active_high = to_bool(get("spi.cs_active_high"));
     s.spi_tx = get("spi.tx", s.spi_tx);
+    s.clock.gpio = to_int(get("clock.gpio"), s.clock.gpio);
+    s.clock.method = static_cast<hw::ClockMethod>(std::clamp(to_int(get("clock.method"), 0), 0, 2));
+    s.clock.hz = static_cast<uint32_t>(std::max(1, to_int(get("clock.hz"), static_cast<int>(s.clock.hz))));
+    s.clock.duty = std::clamp(to_int(get("clock.duty"), s.clock.duty), 1, 99);
 
     for (int gpio = 0; gpio < 28; ++gpio) {
         const std::string p = "pin" + std::to_string(gpio) + ".";
@@ -252,6 +256,8 @@ bool save_settings(const std::string& path, const Settings& s, std::string& erro
         << "\nsclk_gpio=" << s.spi.sclk_gpio << "\nmosi_gpio=" << s.spi.mosi_gpio
         << "\nmiso_gpio=" << s.spi.miso_gpio << "\ncs_gpio=" << s.spi.cs_gpio
         << "\ncs_active_high=" << yes(s.spi.cs_active_high) << "\ntx=" << s.spi_tx << "\n";
+    out << "\n[clock]\ngpio=" << s.clock.gpio << "\nmethod=" << static_cast<int>(s.clock.method)
+        << "\nhz=" << s.clock.hz << "\nduty=" << s.clock.duty << "\n";
 
     for (const auto& pin : s.pins) {
         out << "\n[pin" << pin.gpio << "]\n";

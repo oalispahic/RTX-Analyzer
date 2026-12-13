@@ -113,6 +113,7 @@ private:
     void render();
     void draw_overlays(lv_obj_t* root);
     bool prompt_key(const Key& key);
+    uint32_t map_arrow_letters(uint32_t code) const;
 
     AppContext& ctx_;
     std::vector<std::unique_ptr<Screen>> screens_;

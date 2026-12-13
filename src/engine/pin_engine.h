@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace engine {
 
@@ -66,7 +67,16 @@ public:
     static PinEngine& instance();
 
     bool apply(const PinSetup& setup, std::string& error);
+    // Applies several pins and starts their timers on the same tick, so
+    // pins set up together stay in phase. Returns false if any failed;
+    // `errors` holds one line per failed pin.
+    bool apply_group(const std::vector<PinSetup>& setups, std::vector<std::string>& errors);
     void stop(int gpio);
+    // Releases a pin whatever the engine was doing with it: stops its
+    // behaviour, or (when it is the watched source of others) stops those
+    // pins too. Refuses pins owned by scripts or protocol pages and says
+    // who holds them. `note` lists pins that were stopped as a side effect.
+    bool free_pin(int gpio, std::string& error, std::string& note);
     void stop_all();
     bool active(int gpio) const;
     PinStatus status(int gpio) const;

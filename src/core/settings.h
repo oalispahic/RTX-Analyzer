@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "clock.h"
 #include "i2c.h"
 #include "pin_engine.h"
 #include "serial.h"
@@ -51,6 +52,7 @@ struct Settings {
     hw::I2cConfig i2c;
     hw::SpiConfig spi;
     std::string spi_tx{"9F 00 00 00"};
+    hw::ClockConfig clock;
     std::vector<engine::PinSetup> pins;  // custom GPIO page drafts
     std::string last_script;
 };

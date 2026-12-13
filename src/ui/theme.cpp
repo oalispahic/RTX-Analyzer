@@ -41,7 +41,7 @@ Theme make_turbo() {
     t.id = core::ThemeId::Turbo;
     t.name = "TURBO+ blue";
     t.bg = 0x0F1F8F;
-    t.text = 0xF2F2F2;
+    t.text = 0xE9ECF8;
     t.dim = 0xBFEFF5;
     t.muted = 0xA8A8C0;
     t.accent = 0xFFE45C;
@@ -81,7 +81,7 @@ Theme make_phosphor() {
     t.id = core::ThemeId::Phosphor;
     t.name = "PHOSPHOR+ green";
     t.bg = 0x030C06;
-    t.text = 0x4DFF7A;
+    t.text = 0x48F27A;
     t.dim = 0x2BD65A;
     t.muted = 0x1F9E45;
     t.accent = 0x4DFF7A;
@@ -120,10 +120,10 @@ Theme make_phosphor() {
 
 void load_fonts(void* asset_manager) {
     auto* assets = static_cast<app::AssetManager*>(asset_manager);
-    g_fonts.turbo = load(assets, "VT323-Regular.ttf", 13, &lv_font_montserrat_10);
+    g_fonts.turbo = load(assets, "VT323-Regular.ttf", 14, &lv_font_montserrat_10);
     g_fonts.turbo_small = load(assets, "VT323-Regular.ttf", 11, &lv_font_montserrat_10);
     g_fonts.turbo_big = load(assets, "VT323-Regular.ttf", 18, &lv_font_montserrat_12);
-    g_fonts.phosphor = load(assets, "ShareTechMono-Regular.ttf", 10, &lv_font_montserrat_10);
+    g_fonts.phosphor = load(assets, "ShareTechMono-Regular.ttf", 11, &lv_font_montserrat_10);
     g_fonts.phosphor_small = load(assets, "ShareTechMono-Regular.ttf", 9, &lv_font_montserrat_10);
     g_fonts.phosphor_big = load(assets, "ShareTechMono-Regular.ttf", 14, &lv_font_montserrat_12);
 }

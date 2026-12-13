@@ -135,13 +135,13 @@ public:
     std::vector<Hint> hints() const override {
         switch (view_) {
             case View::Pins:
-                return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "pin"},
-                        {LV_SYMBOL_NEW_LINE, "behaviour", true},
-                        {"V", "volt"},
-                        {"S", "script"},
+                return {{LV_SYMBOL_NEW_LINE, "edit", true},
+                        {"M", marked_.empty() ? "mark" : "mark+"},
                         {"A", "apply"},
-                        {"X", "free"},
-                        {"Esc", ""}};
+                        {"O", "free"},
+                        {"Spc", "toggle"},
+                        {"V", "volt"},
+                        {"S", "scripts"}};
             case View::Behaviour:
                 return {{"1-8", "type"},
                         {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "set"},
@@ -159,7 +159,7 @@ public:
                 return {{LV_SYMBOL_NEW_LINE, "edit"},
                         {"R", engine::ScriptHost::instance().running() ? "stop" : "run", true},
                         {"N", "new"},
-                        {"C", "clear log"},
+                        {"L", "clear log"},
                         {"Esc", ""}};
             case View::Editor:
                 return {{"Tab", "indent"}, {"Bksp", "del"}, {"Esc", "save+back"}};
@@ -191,6 +191,75 @@ public:
 private:
     engine::PinSetup& draft() { return core::pin_draft(ctx_.settings, gpio()); }
     int gpio() const { return hw::user_gpios()[static_cast<size_t>(selected_)]; }
+
+    // Pins an action applies to: every marked pin, or the one under the cursor.
+    std::vector<int> group() const {
+        if (marked_.empty()) {
+            return {gpio()};
+        }
+        std::vector<int> out;
+        for (int g : hw::user_gpios()) {
+            if (marked_.count(g)) {
+                out.push_back(g);
+            }
+        }
+        return out;
+    }
+
+    std::string group_label() const {
+        const auto g = group();
+        if (g.size() <= 1) {
+            return hw::gpio_with_pin(gpio());
+        }
+        return hw::gpio_name(gpio()) + " +" + std::to_string(g.size() - 1) + " marked";
+    }
+
+    // Copies the edited pin's behaviour to the other marked pins.
+    void sync_group() {
+        if (marked_.size() < 2 || !marked_.count(gpio())) {
+            return;
+        }
+        const engine::PinSetup lead = draft();
+        for (int g : group()) {
+            if (g == lead.gpio) {
+                continue;
+            }
+            auto& other = core::pin_draft(ctx_.settings, g);
+            const int keep_source = other.source_gpio;
+            other = lead;
+            other.gpio = g;
+            if (other.source_gpio == g) {
+                other.source_gpio = keep_source != g ? keep_source : hw::cycle_gpio(g, 1);
+            }
+        }
+    }
+
+    void free_group() {
+        std::string freed;
+        std::string failed;
+        std::string side;
+        for (int g : group()) {
+            std::string error;
+            std::string note;
+            if (engine::PinEngine::instance().free_pin(g, error, note)) {
+                core::pin_draft(ctx_.settings, g).behaviour = Behaviour::Free;
+                freed += (freed.empty() ? "" : " ") + hw::gpio_name(g);
+                if (!note.empty()) {
+                    side += (side.empty() ? "" : " ") + note;
+                }
+            } else {
+                failed = hw::gpio_name(g) + " " + error;
+            }
+        }
+        ctx_.save();
+        if (!failed.empty()) {
+            toast(failed, Tone::Error);
+        } else if (!side.empty()) {
+            toast(freed + " freed, also stopped " + side, Tone::Warn);
+        } else {
+            toast(freed + " freed (input, no pull)", Tone::Good);
+        }
+    }
 
     std::string reserved_reason(int g) const {
         const std::string owner = hw::Gpio::instance().owner(g);
@@ -234,11 +303,12 @@ private:
         const lv_font_t* f = t.font;
         const int lh = line_height(f);
         box(root, 6, 52, 292, 1, t.border);
-        text(root, 9, 41, "PIN", t.dim, f);
-        text(root, 31, 41, "GPIO", t.dim, f);
-        text(root, 59, 41, "MODE", t.dim, f);
-        text(root, 92, 41, "BEHAVIOUR", t.dim, f);
-        text(root, 262, 41, "LVL", t.dim, f);
+        text(root, 9, 42, "PIN", t.dim, t.small);
+        text(root, 30, 42, "GPIO", t.dim, t.small);
+        text(root, 62, 42, "MODE", t.dim, t.small);
+        text(root, 96, 42, marked_.empty() ? "BEHAVIOUR" : "BEHAVIOUR   (" + std::to_string(marked_.size()) + " marked)",
+             marked_.empty() ? t.dim : t.pwm, t.small);
+        text(root, 262, 42, "LVL", t.dim, t.small);
         const auto& gpios = hw::user_gpios();
         auto& engine = engine::PinEngine::instance();
         auto& gpio_hw = hw::Gpio::instance();
@@ -252,20 +322,23 @@ private:
             const auto status = engine.status(g);
             const std::string reason = reserved_reason(g);
             if (on) {
-                box(root, 6, y, 292, 11, t.accent, kNone, 1);
+                box(root, 6, y, 292, 11, t.accent, kNone, 3);
             }
             const uint32_t fg = on ? t.accent_fg : t.text;
+            if (marked_.count(g)) {
+                box(root, 1, y + 2, 4, 7, t.pwm, kNone, 1);
+            }
             text(root, 9, y + (11 - lh) / 2, pin ? std::to_string(pin->number) : "-", fg, f);
-            text(root, 31, y + (11 - lh) / 2, hw::gpio_name(g), fg, f);
+            text(root, 30, y + (11 - lh) / 2, hw::gpio_name(g), fg, f);
             const std::string mode = running || d.behaviour != Behaviour::Free ? mode_chip(d) : "--";
             uint32_t chip_bg = kNone;
             if (mode == "OUT") chip_bg = t.out;
             if (mode == "IN") chip_bg = t.in;
             if (mode == "PWM") chip_bg = t.pwm;
             if (chip_bg != kNone) {
-                chip(root, 59, y + 1, mode, chip_bg, 0x000000, t.small, 2, 9);
+                chip(root, 62, y + 1, mode, chip_bg, 0x000000, t.small, 2, 9);
             } else {
-                text(root, 61, y + (11 - lh) / 2, "--", on ? t.accent_fg : t.muted, f);
+                text(root, 64, y + (11 - lh) / 2, "--", on ? t.accent_fg : t.muted, f);
             }
             std::string behaviour = reason.empty() ? behaviour_summary(d) : reason;
             if (reason.empty() && d.behaviour == Behaviour::Free && pin && pin->alt[0]) {
@@ -274,8 +347,8 @@ private:
             if (!status.error.empty()) {
                 behaviour = "! " + status.error;
             }
-            text(root, 92, y + (11 - lh) / 2, (running ? LV_SYMBOL_PLAY " " : "") + behaviour,
-                 on ? t.accent_fg : (running ? t.text : t.dim), f, 165);
+            text(root, 96, y + (11 - lh) / 2, (running ? LV_SYMBOL_PLAY " " : "") + behaviour,
+                 on ? t.accent_fg : (running ? t.text : t.dim), f, 162);
             const int level = gpio_hw.claimed(g) ? gpio_hw.read(g) : -1;
             if (level >= 0) {
                 chip(root, 262, y + 1, level ? "HI" : "LO", level ? t.out : t.field, level ? 0x000000 : t.text,
@@ -291,16 +364,23 @@ private:
     }
 
     void apply_current() {
-        std::string error;
-        auto& d = draft();
-        if (!reserved_reason(d.gpio).empty()) {
-            toast(reserved_reason(d.gpio), Tone::Error);
-            return;
+        sync_group();
+        std::vector<engine::PinSetup> setups;
+        std::string names;
+        for (int g : group()) {
+            if (!reserved_reason(g).empty()) {
+                toast(hw::gpio_name(g) + " " + reserved_reason(g), Tone::Error);
+                return;
+            }
+            setups.push_back(core::pin_draft(ctx_.settings, g));
+            names += (names.empty() ? "" : " ") + hw::gpio_name(g);
         }
-        if (engine::PinEngine::instance().apply(d, error)) {
-            toast(hw::gpio_name(d.gpio) + (d.behaviour == Behaviour::Free ? " released" : " running"), Tone::Good);
+        std::vector<std::string> errors;
+        if (engine::PinEngine::instance().apply_group(setups, errors)) {
+            toast(names + (setups.size() == 1 && setups[0].behaviour == Behaviour::Free ? " released" : " running"),
+                  Tone::Good);
         } else {
-            toast(error, Tone::Error);
+            toast(errors.front(), Tone::Error);
         }
         ctx_.save();
     }
@@ -310,9 +390,8 @@ private:
             apply_current();
             return true;
         }
-        if (key.is('x')) {
-            engine::PinEngine::instance().stop(gpio());
-            toast(hw::gpio_name(gpio()) + " released", Tone::Info);
+        if (key.is('o') || key.code == kKeyDelete) {
+            free_group();
             return true;
         }
         if (key.is('v')) {
@@ -339,16 +418,21 @@ private:
                 return true;
             case kKeyEnter:
             case kKeyRight:
+                if (!marked_.empty() && !marked_.count(gpio())) {
+                    const auto& gpios = hw::user_gpios();
+                    selected_ = static_cast<int>(std::find(gpios.begin(), gpios.end(), group().front()) - gpios.begin());
+                }
                 view_ = View::Behaviour;
                 focus_ = 0;
                 return true;
             case ' ': {
-                std::string error;
-                if (!engine::PinEngine::instance().toggle_output(gpio(), error)) {
-                    toast(error, Tone::Error);
-                } else {
-                    auto& d = draft();
-                    d = engine::PinEngine::instance().setup(gpio());
+                for (int g : group()) {
+                    std::string error;
+                    if (!engine::PinEngine::instance().toggle_output(g, error)) {
+                        toast(hw::gpio_name(g) + " " + error, Tone::Error);
+                    } else {
+                        core::pin_draft(ctx_.settings, g) = engine::PinEngine::instance().setup(g);
+                    }
                 }
                 return true;
             }
@@ -356,12 +440,33 @@ private:
                 break;
         }
         if (key.is('i')) {
-            auto& d = draft();
-            d.behaviour = Behaviour::Input;
-            if (d.pull == hw::Bias::Off) {
-                d.pull = hw::Bias::Up;
+            for (int g : group()) {
+                auto& d = core::pin_draft(ctx_.settings, g);
+                d.behaviour = Behaviour::Input;
+                if (d.pull == hw::Bias::Off) {
+                    d.pull = hw::Bias::Up;
+                }
             }
             apply_current();
+            return true;
+        }
+        if (key.is('m')) {
+            if (key.code == 'M') {
+                // Shift+M: mark every free-to-use pin, or clear all marks.
+                if (marked_.empty()) {
+                    for (int g : hw::user_gpios()) {
+                        if (reserved_reason(g).empty()) {
+                            marked_.insert(g);
+                        }
+                    }
+                } else {
+                    marked_.clear();
+                }
+            } else if (marked_.count(gpio())) {
+                marked_.erase(gpio());
+            } else {
+                marked_.insert(gpio());
+            }
             return true;
         }
         return common_key(key);
@@ -519,11 +624,17 @@ private:
 
     // Edits to a running pin take effect immediately.
     void live_apply() {
-        auto& d = draft();
-        if (engine::PinEngine::instance().active(d.gpio)) {
-            std::string error;
-            if (!engine::PinEngine::instance().apply(d, error)) {
-                toast(error, Tone::Error);
+        sync_group();
+        std::vector<engine::PinSetup> live;
+        for (int g : group()) {
+            if (engine::PinEngine::instance().active(g)) {
+                live.push_back(core::pin_draft(ctx_.settings, g));
+            }
+        }
+        if (!live.empty()) {
+            std::vector<std::string> errors;
+            if (!engine::PinEngine::instance().apply_group(live, errors)) {
+                toast(errors.front(), Tone::Error);
             }
         }
         ctx_.save();
@@ -652,7 +763,7 @@ private:
             text(root, 99, 72, "The pin is released (input, no pull).", t.dim, t.small, 196);
             text(root, 99, 84, "Press 2..8 to pick a behaviour, then A.", t.muted, t.small, 196);
         } else {
-            draw_form(root, 98, 70, 196, 50, 5, list, focus_, 0, 12);
+            draw_form(root, 98, 70, 196, 54, 5, list, focus_, 0, 13);
         }
         draw_wave(root, 118, 136, 176);
         if (!reserved_reason(d.gpio).empty()) {
@@ -667,7 +778,7 @@ private:
         x += text_width("GPIO", t.font) + 4;
         text(root, x, 41, ">", t.muted, t.font);
         x += 10;
-        const std::string pin = hw::gpio_with_pin(gpio());
+        const std::string pin = group_label();
         text(root, x, 41, pin, t.accent, t.font);
         x += text_width(pin, t.font) + 4;
         text(root, x, 41, ">", t.muted, t.font);
@@ -736,14 +847,14 @@ private:
             text(root, 8, y + (12 - line_height(f)) / 2, label, on ? t.accent_fg : t.dim, f);
         };
         row_label(0, 56, "Level");
-        box(root, 64, 58, 110, 8, t.bar, t.link, 1);
-        box(root, 65, 59, high ? 72 : 1, 6, t.accent);
-        box(root, 64 + 72, 56, 1, 12, 0xFFFFFF);
-        text(root, 180, 56, high ? "HIGH 3.3 V" : "LOW 0 V", t.accent, f);
-        segments(root, 246, 56, {"HIGH", "LOW"}, high ? 0 : 1, focus_ == 0);
-        text(root, 64, 69, "0 V", t.muted, t.small);
-        text(root, 129, 69, "3.3", t.muted, t.small);
-        text(root, 160, 69, "5 V", t.muted, t.small);
+        box(root, 66, 58, 100, 8, t.bar, t.link, 3);
+        box(root, 67, 59, high ? 65 : 1, 6, t.accent, kNone, 2);
+        box(root, 66 + 66, 56, 1, 12, 0xFFFFFF);
+        text(root, 172, 56, high ? "3.3 V" : "0 V", t.accent, f);
+        segments(root, 222, 55, {"HIGH", "LOW"}, high ? 0 : 1, focus_ == 0, 13);
+        text(root, 66, 69, "0 V", t.muted, t.small);
+        text(root, 124, 69, "3.3", t.muted, t.small);
+        text(root, 154, 69, "5 V", t.muted, t.small);
         text(root, 64, 79, "! 3.3 V max - NOT 5 V tolerant", t.warn, t.small);
 
         row_label(1, 92, "Drive");
@@ -995,7 +1106,7 @@ private:
             }
             return true;
         }
-        if (key.is('c')) {
+        if (key.is('l')) {
             host.clear_log();
             return true;
         }
@@ -1328,6 +1439,7 @@ private:
     }
 
     View view_{View::Pins};
+    std::set<int> marked_;
     int selected_{2};
     int focus_{0};
     int ticks_{0};

@@ -23,11 +23,13 @@ It is built from the CardputerZero LVGL template (C++17, LVGL 9.5, CMake) and is
 | ![](screenshot/turbo_gpio_pins.png) | ![](screenshot/phosphor_gpio_pins.png) |
 | ![](screenshot/turbo_uart_term.png) | ![](screenshot/phosphor_uart_term.png) |
 | ![](screenshot/turbo_i2c_scan.png) | ![](screenshot/phosphor_i2c_scan.png) |
+| ![](screenshot/turbo_gpio_marked_live.png) | ![](screenshot/phosphor_clock_run.png) |
 | ![](screenshot/turbo_gpio_scripts.png) | ![](screenshot/phosphor_gpio_editor.png) |
 
 ## Pages
 
-The tab bar holds **Home, UART, I2C, SPI, GPIO and Settings**. `Tab` moves to the next tab, and `Esc` goes back
+The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock) and Settings**. Home has a tile for each page; press
+`1` to `6` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
 to Home. Press `Esc` twice on Home to quit. Every page shows the EXT header strip at the top, with the pins in
 use highlighted, and the Grove port on the side.
 
@@ -58,13 +60,22 @@ use highlighted, and the Grove port on the side.
 - **Bus:** `KERNEL` uses spidev on SPI0 (SCLK G11, MOSI G10, MISO G9, CE1 G7, or CE0). `SOFT` bit-bangs SPI on any four
   free GPIOs, with CS active low or high.
 - **Options:** mode 0 to 3 (with a live CPOL/CPHA timing diagram), clock, MSB or LSB first, and 8 or 16 bits.
-- **Transfer:** a full-duplex transfer of the TX hex bytes. The default `9F 00 00 00` reads a SPI flash JEDEC ID.
+- **Transfer:** press `Space` for a full-duplex transfer of the TX hex bytes. The default `9F 00 00 00` reads a SPI flash JEDEC ID.
 
 ### GPIO: custom pin page
 
 - **Pins:** lists every user GPIO on the EXT header (G26, G23, G22, G11, G10, G9, G7, G14, G15). For each pin it
   shows the mode, the behaviour and the live level. `Space` toggles an output, `I` makes the pin an input, `A`
-  applies and `X` frees.
+  applies and `O` (or `Del`) frees.
+- **Several pins at once:** press `M` to mark the pin under the cursor (a pink bar appears beside it), or `Shift+M`
+  to mark every free pin or clear all marks. While pins are marked:
+  - `A`, `O`, `I` and `Space` act on all marked pins. `A` starts them on the same tick, so pins applied together
+    stay in phase, even when each has its own behaviour (for example one at 25 % PWM and another blinking).
+  - Opening the behaviour page on a marked pin edits all of them together: picking a behaviour or changing a value
+    copies it to every marked pin, live if they are running.
+- **Freeing a pin** stops its behaviour and turns it back into a plain input with no pull, so it really floats. A
+  pin that another pin follows or watches is freed together with the pins that depend on it, and the toast names
+  them. Pins held by a running script, the clock or a protocol page say who holds them instead.
 - **Behaviour** (keys 1 to 8):
   - Free
   - Input (with pull up, down or none)
@@ -79,7 +90,21 @@ use highlighted, and the Grove port on the side.
 - **Voltage and drive:** a level bar (0 to 3.3 V, with a reminder that the pins are **not 5 V tolerant**), the pad
   drive strength (2 to 16 mA for bank G0 to G27), the average voltage of a PWM duty, and the pull.
 - **Scripts:** a list of `.pcs` pin scripts and `.py` Python scripts, with a built-in editor (syntax colours and
-  auto-indent), run and stop, status, the claimed pins and the log.
+  auto-indent), run (`R`) and stop, status, the claimed pins and the log (`L` clears it).
+
+### Clock
+
+The CLK page puts a square-wave clock on a GPIO. Pick the pin, the method and the frequency (←/→ steps through
+presets, Enter types any value such as `32768`, `4k` or `12.5M`), then press `Space` to start or stop.
+
+| Method | Pins | Range | Notes |
+| --- | --- | --- | --- |
+| `SPI` | G11 (SPI SCLK, pin 7) | 8 kHz to 62.5 MHz | The fastest. SCLK runs in bursts of 32768 cycles with a short gap between bursts. The driver rounds to the nearest rate the SPI divider can make |
+| `UART` | G14 (UART TX, pin 12) | 150 Hz to 2 MHz | Sends `0x55` back to back. With 8N1 framing that is a perfectly alternating bit stream, so a continuous 50 % square wave at baud / 2. Shows the rate the kernel actually set |
+| `SOFT` | Any free GPIO | 1 Hz to 50 kHz | A real-time thread toggles the pin. Adjustable duty. Expect some jitter above a few kHz |
+
+The CardputerZero does not route any of the SoC's hardware clock (GPCLK) or hardware PWM pins to the EXT header,
+so these three are the fastest clocks the header can produce.
 
 ### Settings
 
@@ -273,12 +298,12 @@ first run.
 
 | Key | Action |
 | --- | --- |
-| `fn` + `F`/`X`/`Z`/`C` | Up, down, left, right (arrow keys also work) |
+| `F` / `X` / `Z` / `C` | Up, down, left, right, as printed on the keys (with or without `fn`). In text fields, the editor and the UART terminal they type letters, and `fn` + `F`/`X`/`Z`/`C` are the arrows |
 | `` ` `` | Esc: back. Press it twice on Home to quit |
 | `Tab` / `Shift+Tab` | Next or previous tab, or indent in the editor |
 | `Enter` | Open or activate |
 | `Backspace` | Delete in text fields, otherwise back |
-| Letters and digits | Page shortcuts, shown in the footer |
+| Other letters and digits | Page shortcuts, shown in the footer (`Shift` + `F`/`X`/`Z`/`C` types the letter) |
 
 ## Building
 

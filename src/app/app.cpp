@@ -8,6 +8,7 @@
 #include "app.h"
 
 #include "asset_manager.h"
+#include "clock.h"
 #include "gpio.h"
 #include "linux_input.h"
 #include "logger.h"
@@ -134,18 +135,22 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         {"uart_term", {'o', 'h', 'i', ui::kKeyEnter}},
         {"i2c_scan", {ui::kKeyEsc, ui::kKeyTab}},
         {"i2c_access", {ui::kKeyEnter}},
-        {"spi", {ui::kKeyEsc, ui::kKeyTab, 'x'}},
+        {"spi", {ui::kKeyEsc, ui::kKeyTab, ' '}},
         {"gpio_pins", {ui::kKeyTab}},
+        {"gpio_marked", {'m', ui::kKeyDown, 'm'}},
         {"gpio_behaviour", {ui::kKeyEnter}},
         {"gpio_blink", {'4', 'a'}},
-        {"gpio_voltage", {ui::kKeyEsc, 'v'}},
         {"gpio_pins_live", {ui::kKeyEsc}},
-        {"gpio_scripts", {'x', 's'}},
+        {"gpio_voltage", {'v'}},
+        {"gpio_scripts", {ui::kKeyEsc, 'o', 'M', 's'}},
         {"gpio_python_run", {'r'}},
         {"gpio_pcs_run", {'r', ui::kKeyDown, 'r'}},
         {"gpio_editor", {'r', ui::kKeyEnter}},
-        {"settings", {ui::kKeyEsc, ui::kKeyEsc, ui::kKeyEsc, ui::kKeyBackTab}},
+        {"clock", {ui::kKeyEsc, ui::kKeyEsc, ui::kKeyTab}},
+        {"clock_run", {' '}},
+        {"settings", {' ', ui::kKeyTab}},
     };
+
 
     for (int pass = 0; pass < 2; ++pass) {
         const auto id = pass == 0 ? core::ThemeId::Turbo : core::ThemeId::Phosphor;
@@ -253,6 +258,7 @@ int Application::run() {
     platform::clear_global_key_listener(global_key_listener, &shell);
     platform::clear_key_release_listener(key_release_listener, &shell);
     engine::ScriptHost::instance().stop();
+    hw::ClockOut::instance().stop();
     if (ctx.settings.release_on_exit) {
         engine::PinEngine::instance().stop_all();
         hw::Gpio::instance().release_all();
