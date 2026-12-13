@@ -1,0 +1,23 @@
+{
+    "id": "com.github.oalispahic.rtx_analyzer",
+    "name": "RTX Analyzer",
+    "version": "0.1.0",
+    "platform": {
+        "minimum": "1.0.0"
+    },
+    "sdk": {
+        "minimum": "1.0.0"
+    },
+    "entrypoint": "bin/template_app",
+    "icon": "share/APPLaunch/share/images/template.png",
+    "permissions": [
+        "display",
+        "input",
+        "storage.app"
+    ],
+    "build": {
+        "type": "command",
+        "command": "cmake --preset cp0-cross ${CP0_SDK_ROOT:+-DCM0_SDK_ROOT=$CP0_SDK_ROOT -DCMAKE_SYSROOT=$CP0_SDK_ROOT} ${CP0_LVGL_SOURCE:+-DFETCHCONTENT_SOURCE_DIR_LVGL=$CP0_LVGL_SOURCE} ${CP0_FMT_SOURCE:+-DFETCHCONTENT_SOURCE_DIR_FMT=$CP0_FMT_SOURCE} -DAPP_FRAMEBUFFER_DEVICE=/dev/fb_lcd -DAPP_ASSETS_ROOT:STRING=share/template_app -DAPP_CONFIG_FILE:STRING=etc/template-app.conf -DAPP_INSTALL_SYSTEMD_SERVICE=OFF && cmake --build --preset cp0-cross-rel && DESTDIR=\"$PWD/out\" cmake --install build/cp0-cross --prefix /",
+        "output": "out"
+    }
+}
