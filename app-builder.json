@@ -1,7 +1,7 @@
 {
   "app_name": "RTX Analyzer",
   "package_name": "rtx_analyzer",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "UART, I2C, SPI and GPIO debugger for CardputerZero",
   "store": {
     "summary": "Debug UART, I2C, SPI and GPIO from the Cardputer keyboard",
