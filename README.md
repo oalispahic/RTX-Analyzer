@@ -23,11 +23,13 @@ It is built from the CardputerZero LVGL template (C++17, LVGL 9.5, CMake) and is
 | ![](screenshot/turbo_gpio_pins.png) | ![](screenshot/phosphor_gpio_pins.png) |
 | ![](screenshot/turbo_uart_term.png) | ![](screenshot/phosphor_uart_term.png) |
 | ![](screenshot/turbo_i2c_scan.png) | ![](screenshot/phosphor_i2c_scan.png) |
+| ![](screenshot/turbo_gpio_marked_live.png) | ![](screenshot/phosphor_clock_run.png) |
 | ![](screenshot/turbo_gpio_scripts.png) | ![](screenshot/phosphor_gpio_editor.png) |
 
 ## Pages
 
-The tab bar holds **Home, UART, I2C, SPI, GPIO and Settings**. `Tab` moves to the next tab, and `Esc` goes back
+The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock) and Settings**. Home has a tile for each page; press
+`1` to `6` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
 to Home. Press `Esc` twice on Home to quit. Every page shows the EXT header strip at the top, with the pins in
 use highlighted, and the Grove port on the side.
 
@@ -58,13 +60,22 @@ use highlighted, and the Grove port on the side.
 - **Bus:** `KERNEL` uses spidev on SPI0 (SCLK G11, MOSI G10, MISO G9, CE1 G7, or CE0). `SOFT` bit-bangs SPI on any four
   free GPIOs, with CS active low or high.
 - **Options:** mode 0 to 3 (with a live CPOL/CPHA timing diagram), clock, MSB or LSB first, and 8 or 16 bits.
-- **Transfer:** a full-duplex transfer of the TX hex bytes. The default `9F 00 00 00` reads a SPI flash JEDEC ID.
+- **Transfer:** press `Space` for a full-duplex transfer of the TX hex bytes. The default `9F 00 00 00` reads a SPI flash JEDEC ID.
 
 ### GPIO: custom pin page
 
 - **Pins:** lists every user GPIO on the EXT header (G26, G23, G22, G11, G10, G9, G7, G14, G15). For each pin it
   shows the mode, the behaviour and the live level. `Space` toggles an output, `I` makes the pin an input, `A`
-  applies and `X` frees.
+  applies and `O` (or `Del`) frees.
+- **Several pins at once:** press `M` to mark the pin under the cursor (a pink bar appears beside it), or `Shift+M`
+  to mark every free pin or clear all marks. While pins are marked:
+  - `A`, `O`, `I` and `Space` act on all marked pins. `A` starts them on the same tick, so pins applied together
+    stay in phase, even when each has its own behaviour (for example one at 25 % PWM and another blinking).
+  - Opening the behaviour page on a marked pin edits all of them together: picking a behaviour or changing a value
+    copies it to every marked pin, live if they are running.
+- **Freeing a pin** stops its behaviour and turns it back into a plain input with no pull, so it really floats. A
+  pin that another pin follows or watches is freed together with the pins that depend on it, and the toast names
+  them. Pins held by a running script, the clock or a protocol page say who holds them instead.
 - **Behaviour** (keys 1 to 8):
   - Free
   - Input (with pull up, down or none)
@@ -79,7 +90,21 @@ use highlighted, and the Grove port on the side.
 - **Voltage and drive:** a level bar (0 to 3.3 V, with a reminder that the pins are **not 5 V tolerant**), the pad
   drive strength (2 to 16 mA for bank G0 to G27), the average voltage of a PWM duty, and the pull.
 - **Scripts:** a list of `.pcs` pin scripts and `.py` Python scripts, with a built-in editor (syntax colours and
-  auto-indent), run and stop, status, the claimed pins and the log.
+  auto-indent), run (`R`) and stop, status, the claimed pins and the log (`L` clears it).
+
+### Clock
+
+The CLK page puts a square-wave clock on a GPIO. Pick the pin, the method and the frequency (←/→ steps through
+presets, Enter types any value such as `32768`, `4k` or `12.5M`), then press `Space` to start or stop.
+
+| Method | Pins | Range | Notes |
+| --- | --- | --- | --- |
+| `SPI` | G11 (SPI SCLK, pin 7) | 8 kHz to 62.5 MHz | The fastest. SCLK runs in bursts of 32768 cycles with a short gap between bursts. The driver rounds to the nearest rate the SPI divider can make |
+| `UART` | G14 (UART TX, pin 12) | 150 Hz to 2 MHz | Sends `0x55` back to back. With 8N1 framing that is a perfectly alternating bit stream, so a continuous 50 % square wave at baud / 2. Shows the rate the kernel actually set |
+| `SOFT` | Any free GPIO | 1 Hz to 50 kHz | A real-time thread toggles the pin. Adjustable duty. Expect some jitter above a few kHz |
+
+The CardputerZero does not route any of the SoC's hardware clock (GPCLK) or hardware PWM pins to the EXT header,
+so these three are the fastest clocks the header can produce.
 
 ### Settings
 
@@ -95,7 +120,10 @@ use highlighted, and the Grove port on the side.
 
 ### `.pcs` pin scripts
 
-`.pcs` is a small, indentation-based language that runs inside the app. Blocks run as cooperative tasks.
+`.pcs` (pin control script) is a small language made for RTX Analyzer. It covers the jobs that are awkward to set up
+one pin at a time: blink this, watch that button, send a burst of pulses, step a PWM duty. Scripts run inside the
+app, so they start instantly, need no Python, and show their live pin levels and log on the Scripts page. When you
+need real logic (math, I2C/SPI traffic, files), use a `.py` script instead.
 
 ```text
 # blink LED, pulse buzzer on button
@@ -109,22 +137,118 @@ on btn fall debounce=20ms:
   log "button pressed" btn
 ```
 
+#### Layout
+
+- One statement per line. `#` starts a comment. Words are case-insensitive, and spaces or commas separate them.
+- A line that ends in `:` opens a block. The block is the lines below it that are indented further (spaces; a tab
+  counts as 2). Every line in a block must use the same indent, like Python.
+- Pins are written `G22` or `GPIO22` (BCM numbers G0 to G27), or by an alias from `as`.
+
+#### Declaring pins
+
+Every pin a script touches must be declared first, at the top of the script. All pins are claimed when the script
+starts, so a busy pin is reported before anything runs.
+
+| Declaration | Meaning |
+| --- | --- |
+| `pin G22 out` | Output, starts low |
+| `pin G22 out high` | Output, starts high (`low`, `on`, `off`, `1`, `0` also work) |
+| `pin G23 in` | Input, no pull |
+| `pin G23 in pull=up` | Input with the internal pull-up (`pull=down`, `pull=off`) |
+| `pin G7 pwm` | Software PWM, 1 kHz, 0 % |
+| `pin G7 pwm 2khz 25%` | Software PWM with a start frequency and duty |
+| `... as name` | Give the pin an alias, such as `pin G22 out as led` |
+
+#### Statements
+
 | Statement | Meaning |
 | --- | --- |
-| `pin Gx out [high\|low] [as name]` | Declare an output (pins must be declared before use) |
-| `pin Gx in [pull=up\|down\|off] [as name]` | Declare an input |
-| `pin Gx pwm <freq> <duty>%` | Declare a PWM pin, such as `pin G7 pwm 1khz 25%` |
-| `high x`, `low x`, `set x 1`, `toggle x` | Drive an output |
-| `pulse x [high\|low] <dur>` | One pulse |
-| `pwm x <freq> <duty>%` / `pwm x off` | Change PWM |
-| `wait <dur>` (also `sleep`, `delay`) | Pause this task |
-| `log "text" [pins...]` (also `print`) | Write to the script log |
-| `every <dur>:` | Repeat a block on a timer |
-| `on x rise\|fall\|change [debounce=dur]:` | Run a block on an edge |
-| `loop:` / `repeat N:` / `if x high\|low:` ... `else:` | Control flow |
-| `stop` | End the script |
+| `high led`, `low led` | Drive an output |
+| `set led high` / `set led 0` | The same, with the level as a word or 0/1 |
+| `toggle led` | Flip an output |
+| `pulse led 200ms` | Drive high, and return low after 200 ms. `pulse led low 5ms` makes a low pulse. A pulse does **not** wait: the next line runs at once, and a new pulse on the same pin replaces a pending one |
+| `pwm G7 1khz 60%` | Change PWM frequency and duty (up to 5 kHz) |
+| `pwm G7 off` | PWM duty to 0 % |
+| `wait 100ms` | Pause this block (`sleep` and `delay` are the same) |
+| `log "text" btn led` | Add a line to the script log. Pin names print their level, as in `G23=1` |
+| `stop` | End the whole script (`exit` also works) |
 
-Durations take `us`, `ms`, `s` or `m`, and frequencies take `hz`, `khz` or `k`.
+#### Blocks
+
+| Block | Meaning |
+| --- | --- |
+| `loop:` | Repeat the body forever (`forever:` also works) |
+| `repeat 3:` | Run the body 3 times |
+| `if btn low:` ... `else:` | Pick a branch from the current level of a pin. `else:` is optional |
+| `every 500ms:` | Start a timer that runs the body every 500 ms (minimum 1 ms) |
+| `on btn fall:` | Run the body on each falling edge of an input. Edges are `rise`, `fall` or `change`. Add `debounce=20ms` to ignore bounces |
+
+#### How it runs
+
+- The top level runs once, from top to bottom. `every` and `on` lines don't block. They switch on their handler and
+  the script moves on.
+- Each `every` and `on` body runs as its own task, so a `wait` inside one handler doesn't hold up the others. A
+  handler that is still running when its next tick or edge arrives skips that one, so handlers never pile up.
+- Inputs are sampled every 1 ms, so `on` catches edges a few ms apart. Pulses and waits shorter than about a
+  millisecond are best effort, so use the SPI or UART pages for real high-speed signals.
+- The script ends after the top level is done, unless an `every` or `on` handler or a pending pulse keeps it
+  alive. The pins keep their last levels until you press `R` to stop, which releases them.
+- Mistakes are caught before the script starts. The editor's `Esc` (save) runs the same check and shows the line,
+  for example `line 4: declare it first: pin G26 out`.
+
+#### More examples
+
+```text
+# SOS on G22, forever
+pin G22 out as led
+loop:
+  repeat 3:
+    pulse led 150ms
+    wait 300ms
+  repeat 3:
+    pulse led 450ms
+    wait 600ms
+  wait 1s
+```
+
+```text
+# PWM fade on G7: 0 to 100 % in 10 % steps
+pin G7 pwm 1khz 0% as fan
+loop:
+  pwm fan 1khz 0%
+  wait 200ms
+  pwm fan 1khz 10%
+  wait 200ms
+  pwm fan 1khz 20%
+  wait 200ms
+  pwm fan 1khz 50%
+  wait 200ms
+  pwm fan 1khz 100%
+  wait 1s
+```
+
+```text
+# Mirror a button onto an LED, and log each press
+pin G23 in pull=up as btn
+pin G22 out as led
+on btn change debounce=10ms:
+  if btn low:
+    high led
+    log "pressed"
+  else:
+    low led
+```
+
+```text
+# Trigger: wait for G26 to go high, then send 5 x 1 ms pulses on G22 and stop
+pin G26 in pull=down as arm
+pin G22 out as trig
+on arm rise:
+  repeat 5:
+    pulse trig 1ms
+    wait 2ms
+  stop
+```
 
 ### Python (MicroPython-style)
 
@@ -174,12 +298,12 @@ first run.
 
 | Key | Action |
 | --- | --- |
-| `fn` + `F`/`X`/`Z`/`C` | Up, down, left, right (arrow keys also work) |
+| `F` / `X` / `Z` / `C` | Up, down, left, right, as printed on the keys (with or without `fn`). In text fields, the editor and the UART terminal they type letters, and `fn` + `F`/`X`/`Z`/`C` are the arrows |
 | `` ` `` | Esc: back. Press it twice on Home to quit |
 | `Tab` / `Shift+Tab` | Next or previous tab, or indent in the editor |
 | `Enter` | Open or activate |
 | `Backspace` | Delete in text fields, otherwise back |
-| Letters and digits | Page shortcuts, shown in the footer |
+| Other letters and digits | Page shortcuts, shown in the footer (`Shift` + `F`/`X`/`Z`/`C` types the letter) |
 
 ## Building
 

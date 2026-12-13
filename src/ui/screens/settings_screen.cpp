@@ -6,6 +6,7 @@
 
 #include "screens.h"
 
+#include "clock.h"
 #include "gpio.h"
 #include "pin_engine.h"
 #include "script.h"
@@ -34,7 +35,7 @@ public:
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
         constexpr int kVisible = 7;
         scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
-        draw_form(root, 6, 32, 196, 70, kVisible, list, focus_, scroll_, 13);
+        draw_form(root, 6, 32, 200, 74, kVisible, list, focus_, scroll_, 15);
 
         // Theme preview swatches and about box.
         const int x = 210;
@@ -182,11 +183,11 @@ private:
         list.push_back(release);
 
         Field stop{"Stop all"};
-        stop.value = "[ free every pin ]";
-        stop.note = "Enter";
+        stop.value = "free every pin";
         stop.activate = [this]() {
             engine::ScriptHost::instance().stop();
             engine::PinEngine::instance().stop_all();
+            hw::ClockOut::instance().stop();
             release_grove_mux();
             toast("all pins released", Tone::Good);
         };

@@ -93,7 +93,7 @@ int chip(lv_obj_t* parent,
     const lv_font_t* f = font ? font : theme().font;
     const int h = height > 0 ? height : line_height(f);
     const int w = std::max(text_width(value, f) + pad * 2, min_width);
-    box(parent, x, y, w, h, bg, kNone, 1);
+    box(parent, x, y, w, h, bg, kNone, 2);
     const int lh = line_height(f);
     text(parent, x, y + (h - lh) / 2, value, fg, f, w, LV_TEXT_ALIGN_CENTER);
     return w;
@@ -148,13 +148,13 @@ void draw_footer(lv_obj_t* parent, const std::vector<Hint>& hints) {
         }
         const uint32_t kbg = hint.primary ? t.key_primary_bg : t.key_bg;
         const uint32_t kfg = hint.primary ? 0x000000 : t.key_fg;
-        box(parent, at, kFooterY + 2, kw, kFooterH - 4, kbg, kNone, 2);
+        box(parent, at, kFooterY + 2, kw, kFooterH - 4, kbg, kNone, 3);
         text(parent, at, kFooterY + (kFooterH - lh) / 2, hint.key, kfg, f, kw, LV_TEXT_ALIGN_CENTER);
         if (!hint.label.empty()) {
             text(parent, at + kw + 2, kFooterY + (kFooterH - lh) / 2, hint.label, t.text, f);
         }
         if (!right) {
-            x += kw + lw + 6;
+            x += kw + lw + 7;
         }
     }
 }
@@ -175,7 +175,7 @@ void draw_tab_bar(lv_obj_t* parent, const std::vector<std::string>& tabs, int ac
             if (t.tab_underline) {
                 box(parent, x, 1, w, kTabH - 2, t.tab_active_bg);
             } else {
-                box(parent, x, 2, w, kTabH - 2, t.tab_active_bg, kNone, 2);
+                box(parent, x, 2, w, kTabH - 2, t.tab_active_bg, kNone, 3);
             }
         }
         text(parent, x, (kTabH - lh) / 2 + (t.tab_underline ? 0 : 1), tabs[i], on ? t.tab_active_fg : t.tab_fg, f, w,
@@ -271,14 +271,14 @@ int segments(lv_obj_t* parent,
     const int lh = line_height(f);
     for (size_t i = 0; i < options.size(); ++i) {
         const bool on = static_cast<int>(i) == selected;
-        const int w = text_width(options[i], f) + 8;
+        const int w = text_width(options[i], f) + 10;
         const uint32_t bg = on ? t.accent : t.field;
-        const uint32_t fg = on ? t.accent_fg : t.text;
-        box(parent, x, y, w, height, bg, focused && !on ? t.border : t.border);
+        const uint32_t fg = on ? t.accent_fg : (focused ? t.text : t.dim);
+        box(parent, x, y, w, height, bg, on ? kNone : t.border, 3);
         text(parent, x, y + (height - lh) / 2, options[i], fg, f, w, LV_TEXT_ALIGN_CENTER);
-        x += w - 1;
+        x += w + 2;
     }
-    return x + 1;
+    return x;
 }
 
 int clamp_scroll(int focus, int scroll, int visible, int count) {
@@ -311,28 +311,27 @@ void draw_form(lv_obj_t* parent,
         const int ry = y + row * row_h;
         const bool on = index == focus;
         if (on) {
-            box(parent, x, ry, label_width - 2, row_h - 1, t.accent, kNone, 1);
+            box(parent, x, ry, label_width - 4, row_h - 2, t.accent, kNone, 3);
         }
-        text(parent, x + 2, ry + (row_h - 1 - lh) / 2, field.label, on ? t.accent_fg : (field.enabled ? t.dim : t.muted),
-             f, label_width - 4);
+        text(parent, x + 4, ry + (row_h - 2 - lh) / 2, field.label, on ? t.accent_fg : (field.enabled ? t.dim : t.muted),
+             f, label_width - 8);
         int vx = x + label_width;
         const int max_x = x + width;
         if (!field.options.empty()) {
             int total = 0;
             for (const auto& o : field.options) {
-                total += text_width(o, f) + 7;
+                total += text_width(o, f) + 12;
             }
             if (vx + total <= max_x) {
-                vx = segments(parent, vx, ry, field.options, field.selected, on, row_h - 1);
+                vx = segments(parent, vx, ry, field.options, field.selected, on, row_h - 2);
             } else {
                 const std::string& value = field.selected >= 0 && field.selected < static_cast<int>(field.options.size())
                                                ? field.options[static_cast<size_t>(field.selected)]
                                                : field.value;
                 const std::string shown = on ? std::string(LV_SYMBOL_LEFT " ") + value + " " LV_SYMBOL_RIGHT : value;
                 const int w = std::min(text_width(shown, f) + 8, max_x - vx);
-                box(parent, vx, ry, w, row_h - 1, t.field);
-                box(parent, vx, ry + row_h - 2, w, 1, t.link);
-                text(parent, vx + 4, ry + (row_h - 1 - lh) / 2, shown, t.text, f, w - 4);
+                box(parent, vx, ry, w, row_h - 2, t.field, on ? t.accent : t.border, 3);
+                text(parent, vx + 4, ry + (row_h - 2 - lh) / 2, shown, t.text, f, w - 4);
                 vx += w;
             }
         } else {
@@ -343,17 +342,16 @@ void draw_form(lv_obj_t* parent,
                 const std::string display =
                     on && field.change ? std::string(LV_SYMBOL_LEFT " ") + shown + " " LV_SYMBOL_RIGHT : shown;
                 const int w = std::min(text_width(display, f) + 8, max_x - vx);
-                box(parent, vx, ry, w, row_h - 1, t.field);
-                box(parent, vx, ry + row_h - 2, w, 1, on ? t.accent : t.link);
-                text(parent, vx + 4, ry + (row_h - 1 - lh) / 2, display, color, f, w - 4);
+                box(parent, vx, ry, w, row_h - 2, t.field, on ? t.accent : t.border, 3);
+                text(parent, vx + 4, ry + (row_h - 2 - lh) / 2, display, color, f, w - 4);
                 vx += w;
             } else {
-                text(parent, vx, ry + (row_h - 1 - lh) / 2, shown, field.enabled ? t.link : t.muted, f, max_x - vx);
+                text(parent, vx + 2, ry + (row_h - 2 - lh) / 2, shown, field.enabled ? t.link : t.muted, f, max_x - vx - 2);
                 vx = max_x;
             }
         }
         if (!field.note.empty() && vx + 6 < max_x) {
-            text(parent, vx + 5, ry + (row_h - 1 - line_height(t.small)) / 2, field.note, t.muted, t.small,
+            text(parent, vx + 5, ry + (row_h - 2 - line_height(t.small)) / 2, field.note, t.muted, t.small,
                  max_x - vx - 5);
         }
     }

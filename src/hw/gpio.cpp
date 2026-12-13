@@ -326,6 +326,17 @@ void Gpio::release(int gpio) {
     }
 #if !USE_DESKTOP
     if (it->second.fd >= 0) {
+        // Closing a request leaves an output line driving its last level on
+        // the BCM pin controller. Turn it back into a plain input first so
+        // that "free" really lets the pin float.
+        if (it->second.config.direction != Direction::Input || it->second.config.bias != Bias::Off) {
+            LineConfig floating;
+            floating.direction = Direction::Input;
+            floating.bias = Bias::Off;
+            gpio_v2_line_config line_config{};
+            fill_config(line_config, floating);
+            ioctl(it->second.fd, GPIO_V2_LINE_SET_CONFIG_IOCTL, &line_config);
+        }
         close(it->second.fd);
     }
 #endif

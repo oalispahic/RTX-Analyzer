@@ -39,6 +39,7 @@ Shell::Shell(AppContext& ctx) : ctx_(ctx) {
     screens_.push_back(make_i2c_screen(ctx_));
     screens_.push_back(make_spi_screen(ctx_));
     screens_.push_back(make_gpio_screen(ctx_));
+    screens_.push_back(make_clock_screen(ctx_));
     screens_.push_back(make_settings_screen(ctx_));
 }
 
@@ -116,7 +117,23 @@ bool Shell::prompt_key(const Key& key) {
     return true;
 }
 
+uint32_t Shell::map_arrow_letters(uint32_t code) const {
+    // The CardputerZero prints its arrows on F X Z C. Outside text entry
+    // those keys move the cursor; Shift+letter still types the letter.
+    if (prompt_open_ || screens_[static_cast<size_t>(tab_)]->captures_keys()) {
+        return code;
+    }
+    switch (code) {
+        case 'f': return kKeyUp;
+        case 'x': return kKeyDown;
+        case 'z': return kKeyLeft;
+        case 'c': return kKeyRight;
+        default: return code;
+    }
+}
+
 bool Shell::handle_key(uint32_t code, bool long_press) {
+    code = map_arrow_letters(code);
     Key key{code, long_press};
     if (prompt_open_) {
         return prompt_key(key);
@@ -162,6 +179,7 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
 }
 
 void Shell::handle_release(uint32_t key) {
+    key = map_arrow_letters(key);
     if (key == kKeyEsc && exit_armed_) {
         exit_armed_ = false;
     }

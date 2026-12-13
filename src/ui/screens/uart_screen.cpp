@@ -32,6 +32,9 @@ public:
 
     const char* tab_name() const override { return "UART"; }
 
+    // The terminal's TX line takes typed text, so F/X/Z/C stay letters.
+    bool captures_keys() const override { return terminal_; }
+
     void build(lv_obj_t* root) override {
         if (terminal_) {
             build_terminal(root);
@@ -281,10 +284,10 @@ private:
 
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        constexpr int kVisible = 7;
+        constexpr int kVisible = 6;
         scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
         const int fx = ctx_.settings.grove_left ? 22 : 6;
-        draw_form(root, fx, 42, 292, 52, kVisible, list, focus_, scroll_, 13);
+        draw_form(root, fx, 42, 292, 56, kVisible, list, focus_, scroll_, 15);
 
         std::string wiring;
         switch (c.port) {

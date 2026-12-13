@@ -160,8 +160,13 @@ bool PinEngine::apply(const PinSetup& setup, std::string& error) {
 void PinEngine::stop(int gpio_number) {
     auto& gpio = hw::Gpio::instance();
     std::lock_guard<std::mutex> lock(mutex_);
+    errors_.erase(gpio_number);
     auto it = pins_.find(gpio_number);
     if (it == pins_.end()) {
+        // A line can still be ours after a failed apply.
+        if (gpio.owner(gpio_number) == kOwner) {
+            gpio.release(gpio_number);
+        }
         return;
     }
     const int source = it->second.setup.source_gpio;
@@ -178,6 +183,65 @@ void PinEngine::stop(int gpio_number) {
             gpio.release(source);
         }
     }
+}
+
+bool PinEngine::apply_group(const std::vector<PinSetup>& setups, std::vector<std::string>& errors) {
+    errors.clear();
+    std::vector<int> started;
+    for (const auto& setup : setups) {
+        std::string error;
+        if (!apply(setup, error)) {
+            errors.push_back("G" + std::to_string(setup.gpio) + ": " + error);
+        } else if (setup.behaviour != Behaviour::Free) {
+            started.push_back(setup.gpio);
+        }
+    }
+    // Restart every timer from one common instant.
+    std::lock_guard<std::mutex> lock(mutex_);
+    const uint64_t now = hw::now_ns();
+    for (int g : started) {
+        auto it = pins_.find(g);
+        if (it != pins_.end()) {
+            it->second.next_ns = now;
+            it->second.phase = 0;
+        }
+    }
+    return errors.empty();
+}
+
+bool PinEngine::free_pin(int gpio_number, std::string& error, std::string& note) {
+    auto& gpio = hw::Gpio::instance();
+    error.clear();
+    note.clear();
+    const std::string owner = gpio.owner(gpio_number);
+    if (owner == "script") {
+        error = "used by the running script - stop it first";
+        return false;
+    }
+    if (!owner.empty() && owner != kOwner && owner != kWatchOwner) {
+        error = "in use by " + owner + " - close that page first";
+        return false;
+    }
+    // Pins that watch this one (follow / on-edge) cannot keep running.
+    std::vector<int> dependents;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& [g, pin] : pins_) {
+            const bool watches = pin.setup.behaviour == Behaviour::Follow || pin.setup.behaviour == Behaviour::OnEdge;
+            if (g != gpio_number && watches && pin.setup.source_gpio == gpio_number) {
+                dependents.push_back(g);
+            }
+        }
+    }
+    for (int g : dependents) {
+        stop(g);
+        note += (note.empty() ? "" : " ") + std::string("G") + std::to_string(g);
+    }
+    stop(gpio_number);
+    if (gpio.owner(gpio_number) == kWatchOwner || gpio.owner(gpio_number) == kOwner) {
+        gpio.release(gpio_number);
+    }
+    return true;
 }
 
 void PinEngine::stop_all() {

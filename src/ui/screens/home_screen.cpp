@@ -7,6 +7,7 @@
 #include "screens.h"
 
 #include "board.h"
+#include "clock.h"
 #include "gpio.h"
 #include "script.h"
 
@@ -40,43 +41,48 @@ public:
         text(root, 289, 22, LV_SYMBOL_UP " top", t.dim, t.small);
 
         const auto& s = ctx_.settings;
-        for (int i = 0; i < 4; ++i) {
+        const int count = static_cast<int>(modes().size());
+        constexpr int kCols = 3;
+        constexpr int kW = 100;
+        constexpr int kH = 54;
+        for (int i = 0; i < count; ++i) {
             const auto& m = modes()[static_cast<size_t>(i)];
-            const int x = 6 + (i % 2) * 157;
-            const int y = 43 + (i / 2) * 56;
+            const int x = 6 + (i % kCols) * (kW + 4);
+            const int y = 42 + (i / kCols) * (kH + 4);
             const bool on = i == selected_;
-            box(root, x, y, 151, 52, on ? t.tile : t.field, on ? t.accent : t.border, 2);
+            box(root, x, y, kW, kH, on ? t.tile : t.field, on ? t.accent : t.border, 4);
             text(root, x + 6, y + 3, m.name, on ? t.accent : t.text, t.big);
-            text(root, x + 8 + text_width(m.name, t.big), y + 7, "[" + std::to_string(i + 1) + "]", t.dim, t.font);
-            text(root, x + 6, y + 21, m.desc, t.text, t.font, 140);
-            text(root, x + 6, y + 35, status(i, s), t.link, t.font, 140);
+            text(root, x + kW - 18, y + 5, std::to_string(i + 1), on ? t.accent : t.dim, t.font, 12,
+                 LV_TEXT_ALIGN_RIGHT);
+            text(root, x + 6, y + 22, m.desc, t.dim, t.small, kW - 10);
+            text(root, x + 6, y + 37, status(i, s), on ? t.link : t.muted, t.small, kW - 10);
         }
     }
 
     std::vector<Hint> hints() const override {
-        return {{"1-4", "pick"},
+        return {{"1-6", "pick"},
                 {LV_SYMBOL_NEW_LINE, std::string("open ") + modes()[static_cast<size_t>(selected_)].name, true},
-                {"Tab", "next tab"},
+                {"Tab", "next"},
                 {"Esc Esc", "quit"}};
     }
 
     bool on_key(const Key& key) override {
-        if (key.code >= '1' && key.code <= '4') {
+        const int count = static_cast<int>(modes().size());
+        if (key.code >= '1' && key.code < '1' + static_cast<uint32_t>(count)) {
             selected_ = static_cast<int>(key.code - '1');
-            return true;
-        }
-        if (key.code == '5' || key.is('s')) {
-            ctx_.shell->show_tab(5);
+            ctx_.shell->show_tab(modes()[static_cast<size_t>(selected_)].tab);
             return true;
         }
         switch (key.code) {
             case kKeyLeft:
+                selected_ = (selected_ + count - 1) % count;
+                return true;
             case kKeyRight:
-                selected_ ^= 1;
+                selected_ = (selected_ + 1) % count;
                 return true;
             case kKeyUp:
             case kKeyDown:
-                selected_ ^= 2;
+                selected_ = (selected_ + 3) % 6;
                 return true;
             case kKeyEnter:
                 ctx_.shell->show_tab(modes()[static_cast<size_t>(selected_)].tab);
@@ -96,10 +102,12 @@ public:
 private:
     static const std::vector<Mode>& modes() {
         static const std::vector<Mode> list{
-            {"UART", "Serial read / write", {12, 14, 4}, 1},
-            {"I2C", "Scan, read & write", {8, 10}, 2},
-            {"SPI", "Full-duplex transfer", {7, 9, 11, 13}, 3},
-            {"GPIO", "Program pins + scripts", {1, 3, 5}, 4},
+            {"UART", "Serial terminal", {12, 14, 4}, 1},
+            {"I2C", "Scan, read, write", {8, 10}, 2},
+            {"SPI", "Duplex transfer", {7, 9, 11, 13}, 3},
+            {"GPIO", "Pins + scripts", {1, 3, 5}, 4},
+            {"CLOCK", "Square-wave out", {7, 12}, 5},
+            {"SETUP", "Theme & hardware", {}, 6},
         };
         return list;
     }
@@ -107,18 +115,14 @@ private:
     std::string status(int index, const core::Settings& s) const {
         switch (index) {
             case 0: {
-                std::string where = s.uart.port == hw::SerialPort::Soft
-                                        ? hw::gpio_name(s.uart.tx_gpio) + "/" + hw::gpio_name(s.uart.rx_gpio)
-                                        : hw::serial_port_name(s.uart.port);
-                return where + " " + std::to_string(s.uart.baud) + " " + hw::serial_format(s.uart);
+                return std::to_string(s.uart.baud) + " " + hw::serial_format(s.uart);
             }
             case 1:
                 return s.i2c.port == hw::I2cPort::Soft
                            ? "soft " + hw::gpio_name(s.i2c.sda_gpio) + "/" + hw::gpio_name(s.i2c.scl_gpio)
-                           : std::string(hw::i2c_port_name(s.i2c.port)) + " " + s.i2c.device.substr(5);
+                           : s.i2c.device.substr(5);
             case 2:
-                return (s.spi.port == hw::SpiPort::Soft ? std::string("soft pins") : s.spi.device.substr(5)) +
-                       " mode " + std::to_string(s.spi.mode) + " " + human_hz(s.spi.speed_hz);
+                return "mode " + std::to_string(s.spi.mode) + " " + human_hz(s.spi.speed_hz);
             case 3: {
                 auto& host = engine::ScriptHost::instance();
                 if (host.running()) {
@@ -130,8 +134,17 @@ private:
                         ++active;
                     }
                 }
-                return active ? std::to_string(active) + " pins running" : "G26 G23 G22 free";
+                return active ? std::to_string(active) + " pins running" : "all pins free";
             }
+            case 4: {
+                const auto st = hw::ClockOut::instance().status();
+                if (st.running) {
+                    return LV_SYMBOL_PLAY " " + hw::gpio_name(st.config.gpio) + " " + human_hz(st.config.hz);
+                }
+                return hw::gpio_name(s.clock.gpio) + " " + human_hz(s.clock.hz);
+            }
+            case 5:
+                return s.theme == core::ThemeId::Turbo ? "Turbo+ theme" : "Phosphor+ theme";
         }
         return "";
     }

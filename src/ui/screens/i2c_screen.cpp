@@ -366,7 +366,7 @@ private:
         auto list = setup_fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
         const int fx = ctx_.settings.grove_left ? 22 : 6;
-        draw_form(root, fx, 42, 292, 56, 7, list, focus_, 0, 13);
+        draw_form(root, fx, 42, 292, 56, 7, list, focus_, 0, 14);
         std::string note;
         switch (ctx_.settings.i2c.port) {
             case hw::I2cPort::Header:
@@ -439,12 +439,12 @@ private:
         auto list = access_fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
         const int fx = ctx_.settings.grove_left ? 22 : 6;
-        draw_form(root, fx, 42, 292, 56, 6, list, focus_, 0, 13);
-        const int y = 121;
-        box(root, fx, y, 292, 33, t.code_bg, kNone, 2);
-        for (size_t i = 0; i < results_.size() && i < 3; ++i) {
+        draw_form(root, fx, 42, 292, 60, 6, list, focus_, 0, 14);
+        const int y = 127;
+        box(root, fx, y, 292, 27, t.code_bg, kNone, 3);
+        for (size_t i = 0; i < results_.size() && i < 2; ++i) {
             const auto& line = results_[results_.size() - 1 - i];
-            text(root, fx + 3, y + 2 + static_cast<int>(i) * 10, line, i == 0 ? t.text : t.muted, t.small, 286);
+            text(root, fx + 4, y + 3 + static_cast<int>(i) * 11, line, i == 0 ? t.text : t.muted, t.small, 284);
         }
     }
 
