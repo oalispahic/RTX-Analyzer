@@ -1,11 +1,15 @@
 <p align="center">
-  <img src="./screenshot/turbo_home.png" alt="RTX Analyzer home screen, Turbo+ theme" width="640" />
+  <img src="./assets/images/rtx_256.png" alt="RTX Analyzer icon" width="96" />
 </p>
 
 <div align="center">
     <h1>RTX Analyzer</h1>
     <p>A pocket UART, I2C, SPI and GPIO debugger for the M5Stack CardputerZero.</p>
 </div>
+
+<p align="center">
+  <img src="./screenshot/readme_home@2x.png" alt="RTX Analyzer home screen, Turbo+ theme" width="320" />
+</p>
 
 RTX Analyzer (RX/TX) turns the CardputerZero into a quick bench tool. You open a serial terminal at any baud
 rate, scan and poke I2C registers, run SPI transfers, and drive or watch GPIOs, all from the built-in keyboard.
