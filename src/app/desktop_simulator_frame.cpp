@@ -62,9 +62,6 @@ uint32_t map_control_key(SDL_Keycode key) {
             return platform::kKeyPrintScreen;
         case SDLK_HELP:
             return platform::kKeyHelp;
-        case SDLK_4:
-        case SDLK_KP_4:
-            return '4';
         default:
             return 0;
     }
@@ -370,10 +367,16 @@ void DesktopSimulatorFrame::handle_event(const SDL_Event& event, bool& running) 
             return;
         case SDL_KEYDOWN:
         case SDL_KEYUP: {
+            const auto control = map_control_key(event.key.keysym.sym);
             if (event.key.repeat) {
+                // Autorepeat for navigation and editing keys.
+                if (event.type == SDL_KEYDOWN && keypad_ &&
+                    (control == LV_KEY_LEFT || control == LV_KEY_RIGHT || control == LV_KEY_UP ||
+                     control == LV_KEY_DOWN || control == LV_KEY_BACKSPACE || control == LV_KEY_DEL)) {
+                    keypad_->emit_key(control);
+                }
                 return;
             }
-            const auto control = map_control_key(event.key.keysym.sym);
             if (control != 0) {
                 emit_physical_key(static_cast<int32_t>(control), event.type == SDL_KEYDOWN);
             }
@@ -387,7 +390,7 @@ void DesktopSimulatorFrame::handle_event(const SDL_Event& event, bool& running) 
                 std::copy_n(reinterpret_cast<const uint8_t*>(cursor),
                             std::min<uint32_t>(length, sizeof(key)),
                             reinterpret_cast<uint8_t*>(&key));
-                if (keypad_ && key != '4') {
+                if (keypad_) {
                     keypad_->emit_key(key);
                 }
                 cursor += length;

@@ -7,6 +7,7 @@
 
 #if !USE_DESKTOP
 #include <cerrno>
+#include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -46,6 +47,7 @@ struct EvdevKeypad {
     bool router_event_pending{false};
     uint32_t router_key{0};
     bool router_pressed{false};
+    bool router_repeat{false};
 };
 #endif
 
@@ -170,6 +172,13 @@ void key_event_cb(lv_event_t* event) {
         keypad->router_event_pending = false;
         const auto key = keypad->router_key;
         const bool pressed = keypad->router_pressed;
+        if (keypad->router_repeat) {
+            keypad->router_repeat = false;
+            if (pressed_key == key) {
+                emit_global_key(key, false);
+                return;
+            }
+        }
 
         route_key_state(key, pressed);
         return;
@@ -183,35 +192,142 @@ void key_event_cb(lv_event_t* event) {
 }
 
 #if !USE_DESKTOP
-uint32_t map_evdev_key(uint16_t code) {
+bool shift_down = false;
+bool fn_down = false;
+bool caps_lock = false;
+bool ctrl_down = false;
+
+struct CharKey {
+    uint16_t code;
+    char plain;
+    char shifted;
+};
+
+constexpr CharKey kCharKeys[] = {
+    {KEY_1, '1', '!'}, {KEY_2, '2', '@'}, {KEY_3, '3', '#'}, {KEY_4, '4', '$'},
+    {KEY_5, '5', '%'}, {KEY_6, '6', '^'}, {KEY_7, '7', '&'}, {KEY_8, '8', '*'},
+    {KEY_9, '9', '('}, {KEY_0, '0', ')'}, {KEY_MINUS, '-', '_'}, {KEY_EQUAL, '=', '+'},
+    {KEY_LEFTBRACE, '[', '{'}, {KEY_RIGHTBRACE, ']', '}'}, {KEY_BACKSLASH, '\\', '|'},
+    {KEY_SEMICOLON, ';', ':'}, {KEY_APOSTROPHE, '\'', '"'},     {KEY_COMMA, ',', '<'}, {KEY_DOT, '.', '>'}, {KEY_SLASH, '/', '?'}, {KEY_SPACE, ' ', ' '},
+    {KEY_Q, 'q', 'Q'}, {KEY_W, 'w', 'W'}, {KEY_E, 'e', 'E'}, {KEY_R, 'r', 'R'},
+    {KEY_T, 't', 'T'}, {KEY_Y, 'y', 'Y'}, {KEY_U, 'u', 'U'}, {KEY_I, 'i', 'I'},
+    {KEY_O, 'o', 'O'}, {KEY_P, 'p', 'P'}, {KEY_A, 'a', 'A'}, {KEY_S, 's', 'S'},
+    {KEY_D, 'd', 'D'}, {KEY_F, 'f', 'F'}, {KEY_G, 'g', 'G'}, {KEY_H, 'h', 'H'},
+    {KEY_J, 'j', 'J'}, {KEY_K, 'k', 'K'}, {KEY_L, 'l', 'L'}, {KEY_Z, 'z', 'Z'},
+    {KEY_X, 'x', 'X'}, {KEY_C, 'c', 'C'}, {KEY_V, 'v', 'V'}, {KEY_B, 'b', 'B'},
+    {KEY_N, 'n', 'N'}, {KEY_M, 'm', 'M'},
+    {KEY_KP0, '0', '0'}, {KEY_KP1, '1', '1'}, {KEY_KP2, '2', '2'}, {KEY_KP3, '3', '3'},
+    {KEY_KP4, '4', '4'}, {KEY_KP5, '5', '5'}, {KEY_KP6, '6', '6'}, {KEY_KP7, '7', '7'},
+    {KEY_KP8, '8', '8'}, {KEY_KP9, '9', '9'}, {KEY_KPDOT, '.', '.'}, {KEY_KPMINUS, '-', '-'},
+    {KEY_KPPLUS, '+', '+'}, {KEY_KPASTERISK, '*', '*'}, {KEY_KPSLASH, '/', '/'},
+};
+
+// Tracks modifiers; returns true when the event was a modifier.
+bool track_modifier(uint16_t code, int value) {
     switch (code) {
+        case KEY_LEFTSHIFT:
+        case KEY_RIGHTSHIFT:
+            shift_down = value != 0;
+            return true;
+        case KEY_LEFTCTRL:
+        case KEY_RIGHTCTRL:
+            ctrl_down = value != 0;
+            return true;
+        case KEY_CAPSLOCK:
+            if (value == 1) {
+                caps_lock = !caps_lock;
+            }
+            return true;
+        case KEY_LEFTALT:
+        case KEY_RIGHTALT:
+        case KEY_LEFTMETA:
+        case KEY_RIGHTMETA:
+        case KEY_FN:
+            fn_down = value != 0;
+            return true;
+        default:
+            return false;
+    }
+}
+
+uint32_t map_evdev_key(uint16_t code) {
+    // CardputerZero: the arrows are printed on F X Z C and need fn; Esc is `.
+    if (fn_down) {
+        switch (code) {
+            case KEY_F:
+                return LV_KEY_UP;
+            case KEY_X:
+                return LV_KEY_DOWN;
+            case KEY_Z:
+                return LV_KEY_LEFT;
+            case KEY_C:
+                return LV_KEY_RIGHT;
+            case KEY_BACKSPACE:
+                return LV_KEY_DEL;
+            case KEY_GRAVE:
+                return '`';
+            default:
+                break;
+        }
+    }
+    switch (code) {
+        case KEY_GRAVE:
+            return shift_down ? '~' : LV_KEY_ESC;
         case KEY_ESC:
             return LV_KEY_ESC;
         case KEY_LEFT:
             return LV_KEY_LEFT;
         case KEY_RIGHT:
             return LV_KEY_RIGHT;
-        case KEY_Z:
-            return 'z';
-        case KEY_C:
-            return 'c';
-        case KEY_4:
-            return '4';
-        case KEY_5:
-            return '5';
-        case KEY_6:
-            return '6';
-        case KEY_7:
-            return '7';
-        case KEY_8:
-            return '8';
+        case KEY_UP:
+            return LV_KEY_UP;
+        case KEY_DOWN:
+            return LV_KEY_DOWN;
+        case KEY_ENTER:
+        case KEY_KPENTER:
+            return LV_KEY_ENTER;
+        case KEY_BACKSPACE:
+            return LV_KEY_BACKSPACE;
+        case KEY_DELETE:
+            return LV_KEY_DEL;
+        case KEY_TAB:
+            return shift_down ? LV_KEY_PREV : LV_KEY_NEXT;
+        case KEY_PAGEDOWN:
+            return LV_KEY_NEXT;
+        case KEY_PAGEUP:
+            return LV_KEY_PREV;
+        case KEY_HOME:
+            return LV_KEY_HOME;
+        case KEY_END:
+            return LV_KEY_END;
         case KEY_SYSRQ:
             return kKeyPrintScreen;
         case KEY_HELP:
             return kKeyHelp;
         default:
-            return 0;
+            break;
     }
+    for (const auto& entry : kCharKeys) {
+        if (entry.code == code) {
+            char ch = shift_down ? entry.shifted : entry.plain;
+            if (caps_lock && ch >= 'a' && ch <= 'z') {
+                ch = static_cast<char>(ch - 'a' + 'A');
+            } else if (caps_lock && shift_down && ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+            if (ctrl_down && ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) {
+                return static_cast<uint32_t>((ch | 0x20) - 'a' + 1);
+            }
+            return static_cast<uint32_t>(static_cast<unsigned char>(ch));
+        }
+    }
+    return 0;
+}
+
+// Keys that auto-repeat while held (editing and navigation).
+bool is_repeatable(uint32_t key) {
+    return (key >= 32 && key < 127) || key == LV_KEY_LEFT || key == LV_KEY_RIGHT || key == LV_KEY_UP ||
+           key == LV_KEY_DOWN || key == LV_KEY_BACKSPACE || key == LV_KEY_DEL;
 }
 
 bool has_nav_keys(int fd) {
@@ -225,9 +341,8 @@ bool has_nav_keys(int fd) {
         return (key_bits[code / bits_per_word] & (1UL << (code % bits_per_word))) != 0;
     };
 
-    return has_key(KEY_ESC) || has_key(KEY_LEFT) || has_key(KEY_RIGHT) || has_key(KEY_Z) ||
-           has_key(KEY_C) || has_key(KEY_4) || has_key(KEY_5) || has_key(KEY_6) ||
-           has_key(KEY_7) || has_key(KEY_8) || has_key(KEY_SYSRQ) || has_key(KEY_HELP);
+    return has_key(KEY_ESC) || has_key(KEY_ENTER) || has_key(KEY_LEFT) || has_key(KEY_RIGHT) ||
+           has_key(KEY_A) || has_key(KEY_Z) || has_key(KEY_1) || has_key(KEY_SYSRQ) || has_key(KEY_HELP);
 }
 
 void evdev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
@@ -244,8 +359,25 @@ void evdev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
             continue;
         }
 
+        if (track_modifier(input.code, input.value)) {
+            continue;
+        }
         const auto key = map_evdev_key(input.code);
-        if (!key || input.value == 2) {
+        if (!key) {
+            continue;
+        }
+        if (input.value == 2) {
+            // Autorepeat: deliver as another press of the held key.
+            if (is_repeatable(key)) {
+                keypad->router_event_pending = true;
+                keypad->router_key = key;
+                keypad->router_pressed = true;
+                keypad->router_repeat = true;
+                keypad->key = key;
+                keypad->state = LV_INDEV_STATE_PRESSED;
+                data->continue_reading = true;
+                break;
+            }
             continue;
         }
 
@@ -315,6 +447,16 @@ lv_indev_t* try_create_keypad(const char* path) {
 }
 
 void discover_keypads(lv_display_t* display) {
+    // The spkg launcher names the keyboard it wants apps to read.
+    for (const char* var : {"LV_LINUX_KEYBOARD_DEVICE", "APPLAUNCH_LINUX_KEYBOARD_DEVICE"}) {
+        const char* named = std::getenv(var);
+        if (named && named[0] != '\0') {
+            if (auto* indev = try_create_keypad(named)) {
+                lv_indev_set_display(indev, display);
+                return;
+            }
+        }
+    }
     const char* configured_device = APP_KEY_INPUT_DEVICE;
     if (configured_device[0] != '\0') {
         auto* indev = try_create_keypad(configured_device);
