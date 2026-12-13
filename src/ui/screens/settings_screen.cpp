@@ -14,7 +14,7 @@
 #include <algorithm>
 
 #ifndef APP_VERSION
-#define APP_VERSION "1.0.0"
+#define APP_VERSION "1.1.0"
 #endif
 
 namespace ui {
