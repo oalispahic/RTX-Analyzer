@@ -95,7 +95,10 @@ use highlighted, and the Grove port on the side.
 
 ### `.pcs` pin scripts
 
-`.pcs` is a small, indentation-based language that runs inside the app. Blocks run as cooperative tasks.
+`.pcs` (pin control script) is a small language made for RTX Analyzer. It covers the jobs that are awkward to set up
+one pin at a time: blink this, watch that button, send a burst of pulses, step a PWM duty. Scripts run inside the
+app, so they start instantly, need no Python, and show their live pin levels and log on the Scripts page. When you
+need real logic (math, I2C/SPI traffic, files), use a `.py` script instead.
 
 ```text
 # blink LED, pulse buzzer on button
@@ -109,22 +112,118 @@ on btn fall debounce=20ms:
   log "button pressed" btn
 ```
 
+#### Layout
+
+- One statement per line. `#` starts a comment. Words are case-insensitive, and spaces or commas separate them.
+- A line that ends in `:` opens a block. The block is the lines below it that are indented further (spaces; a tab
+  counts as 2). Every line in a block must use the same indent, like Python.
+- Pins are written `G22` or `GPIO22` (BCM numbers G0 to G27), or by an alias from `as`.
+
+#### Declaring pins
+
+Every pin a script touches must be declared first, at the top of the script. All pins are claimed when the script
+starts, so a busy pin is reported before anything runs.
+
+| Declaration | Meaning |
+| --- | --- |
+| `pin G22 out` | Output, starts low |
+| `pin G22 out high` | Output, starts high (`low`, `on`, `off`, `1`, `0` also work) |
+| `pin G23 in` | Input, no pull |
+| `pin G23 in pull=up` | Input with the internal pull-up (`pull=down`, `pull=off`) |
+| `pin G7 pwm` | Software PWM, 1 kHz, 0 % |
+| `pin G7 pwm 2khz 25%` | Software PWM with a start frequency and duty |
+| `... as name` | Give the pin an alias, such as `pin G22 out as led` |
+
+#### Statements
+
 | Statement | Meaning |
 | --- | --- |
-| `pin Gx out [high\|low] [as name]` | Declare an output (pins must be declared before use) |
-| `pin Gx in [pull=up\|down\|off] [as name]` | Declare an input |
-| `pin Gx pwm <freq> <duty>%` | Declare a PWM pin, such as `pin G7 pwm 1khz 25%` |
-| `high x`, `low x`, `set x 1`, `toggle x` | Drive an output |
-| `pulse x [high\|low] <dur>` | One pulse |
-| `pwm x <freq> <duty>%` / `pwm x off` | Change PWM |
-| `wait <dur>` (also `sleep`, `delay`) | Pause this task |
-| `log "text" [pins...]` (also `print`) | Write to the script log |
-| `every <dur>:` | Repeat a block on a timer |
-| `on x rise\|fall\|change [debounce=dur]:` | Run a block on an edge |
-| `loop:` / `repeat N:` / `if x high\|low:` ... `else:` | Control flow |
-| `stop` | End the script |
+| `high led`, `low led` | Drive an output |
+| `set led high` / `set led 0` | The same, with the level as a word or 0/1 |
+| `toggle led` | Flip an output |
+| `pulse led 200ms` | Drive high, and return low after 200 ms. `pulse led low 5ms` makes a low pulse. A pulse does **not** wait: the next line runs at once, and a new pulse on the same pin replaces a pending one |
+| `pwm G7 1khz 60%` | Change PWM frequency and duty (up to 5 kHz) |
+| `pwm G7 off` | PWM duty to 0 % |
+| `wait 100ms` | Pause this block (`sleep` and `delay` are the same) |
+| `log "text" btn led` | Add a line to the script log. Pin names print their level, as in `G23=1` |
+| `stop` | End the whole script (`exit` also works) |
 
-Durations take `us`, `ms`, `s` or `m`, and frequencies take `hz`, `khz` or `k`.
+#### Blocks
+
+| Block | Meaning |
+| --- | --- |
+| `loop:` | Repeat the body forever (`forever:` also works) |
+| `repeat 3:` | Run the body 3 times |
+| `if btn low:` ... `else:` | Pick a branch from the current level of a pin. `else:` is optional |
+| `every 500ms:` | Start a timer that runs the body every 500 ms (minimum 1 ms) |
+| `on btn fall:` | Run the body on each falling edge of an input. Edges are `rise`, `fall` or `change`. Add `debounce=20ms` to ignore bounces |
+
+#### How it runs
+
+- The top level runs once, from top to bottom. `every` and `on` lines don't block. They switch on their handler and
+  the script moves on.
+- Each `every` and `on` body runs as its own task, so a `wait` inside one handler doesn't hold up the others. A
+  handler that is still running when its next tick or edge arrives skips that one, so handlers never pile up.
+- Inputs are sampled every 1 ms, so `on` catches edges a few ms apart. Pulses and waits shorter than about a
+  millisecond are best effort, so use the SPI or UART pages for real high-speed signals.
+- The script ends after the top level is done, unless an `every` or `on` handler or a pending pulse keeps it
+  alive. The pins keep their last levels until you press `R` to stop, which releases them.
+- Mistakes are caught before the script starts. The editor's `Esc` (save) runs the same check and shows the line,
+  for example `line 4: declare it first: pin G26 out`.
+
+#### More examples
+
+```text
+# SOS on G22, forever
+pin G22 out as led
+loop:
+  repeat 3:
+    pulse led 150ms
+    wait 300ms
+  repeat 3:
+    pulse led 450ms
+    wait 600ms
+  wait 1s
+```
+
+```text
+# PWM fade on G7: 0 to 100 % in 10 % steps
+pin G7 pwm 1khz 0% as fan
+loop:
+  pwm fan 1khz 0%
+  wait 200ms
+  pwm fan 1khz 10%
+  wait 200ms
+  pwm fan 1khz 20%
+  wait 200ms
+  pwm fan 1khz 50%
+  wait 200ms
+  pwm fan 1khz 100%
+  wait 1s
+```
+
+```text
+# Mirror a button onto an LED, and log each press
+pin G23 in pull=up as btn
+pin G22 out as led
+on btn change debounce=10ms:
+  if btn low:
+    high led
+    log "pressed"
+  else:
+    low led
+```
+
+```text
+# Trigger: wait for G26 to go high, then send 5 x 1 ms pulses on G22 and stop
+pin G26 in pull=down as arm
+pin G22 out as trig
+on arm rise:
+  repeat 5:
+    pulse trig 1ms
+    wait 2ms
+  stop
+```
 
 ### Python (MicroPython-style)
 
