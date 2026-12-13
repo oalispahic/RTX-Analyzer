@@ -1,28 +1,34 @@
 {
-  "app_name": "Template",
-  "package_name": "template_app",
-  "version": "0.2.1",
-  "description": "Template Application for CardputerZero",
-
+  "app_name": "RTX Analyzer",
+  "package_name": "rtx_analyzer",
+  "version": "0.1.0",
+  "description": "UART, I2C, SPI and GPIO debugger for CardputerZero",
   "store": {
-    "summary": "TODO: one line about your app (placeholders are auto-rejected)",
-    "description": "TODO: a longer description for the store detail page. Every TODO field in this store section must be replaced before publishing — the store validator rejects unedited template metadata.",
-    "categories": ["TODO: pick 1-2 real categories from docs/APP_BUILDER_JSON.md"],
-    "screenshots": [
-      "screenshot/app-simulator-dark-darwin.png",
-      "screenshot/app-simulator-light-darwin.png"
+    "summary": "Debug UART, I2C, SPI and GPIO from the Cardputer keyboard",
+    "description": "RTX Analyzer is a pocket bus debugger. Open a serial terminal at any baud on the EXT header, Grove, USB or soft UART pins; scan and read/write I2C registers; run SPI transfers in all four modes; and map GPIOs to outputs, PWM, pulses, followers or edge actions. A custom GPIO page shows levels and drive strength, and runs small .pcs pin scripts or MicroPython-style Python (machine.Pin, PWM, I2C, SPI). Turbo+ blue and Phosphor+ green themes.",
+    "categories": [
+      "hardware",
+      "tools"
     ],
-    "icon": "assets/images/template.png",
-    "license": "TODO: an SPDX id, e.g. MIT",
-    "source_repo": "https://github.com/CardputerZero/Template",
-    "author": { "github": "TODO-your-github-login", "display_name": "TODO: Your Name" },
+    "screenshots": [
+      "screenshot/turbo_home.png",
+      "screenshot/turbo_gpio_pins.png",
+      "screenshot/phosphor_uart_term.png"
+    ],
+    "icon": "assets/images/rtx.png",
+    "license": "MIT",
+    "source_repo": "https://github.com/oalispahic/RTX-Analyzer",
+    "author": {
+      "github": "oalispahic",
+      "display_name": "Omar"
+    },
     "share_code": "TODO",
     "permissions": {
       "camera": false,
       "microphone": false,
       "imu": false,
       "network": false,
-      "additional_hardware": false,
+      "additional_hardware": true,
       "background_service": false,
       "external_display": false
     }

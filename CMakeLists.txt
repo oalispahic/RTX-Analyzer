@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(template_app VERSION 0.2.1 LANGUAGES C CXX)
+project(rtx_analyzer VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,7 +20,7 @@ set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 set(USE_DESKTOP ON CACHE BOOL "Build the desktop emulator target with LVGL SDL support")
 set(APP_NAME "${PROJECT_NAME}" CACHE STRING "Application name used for installed asset lookup")
 set(APP_ASSETS_ROOT "" CACHE PATH "Optional runtime assets root. Expected subdirectories include fonts/")
-set(APP_CONFIG_FILE "" CACHE FILEPATH "Application config file; defaults to the repository file on desktop and /etc/template-app.conf on device")
+set(APP_CONFIG_FILE "" CACHE FILEPATH "Application config file; defaults to the repository file on desktop and /etc/rtx-analyzer.conf on device")
 set(APP_KEY_INPUT_DEVICE "" CACHE STRING "Optional Linux evdev keyboard/keypad device path, e.g. /dev/input/event0")
 set(APP_FRAMEBUFFER_DEVICE "/dev/fb0" CACHE STRING "Linux framebuffer device path used by embedded builds")
 set(APP_DRM_DEVICE "/dev/dri/card0" CACHE STRING "Linux DRM device path used when APP_USE_DRM=ON")
@@ -33,9 +33,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compile_commands.json" F
 
 if(NOT APP_CONFIG_FILE)
     if(USE_DESKTOP)
-        set(APP_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/config/template-app.conf")
+        set(APP_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/config/rtx-analyzer.conf")
     else()
-        set(APP_CONFIG_FILE "/etc/template-app.conf")
+        set(APP_CONFIG_FILE "/etc/rtx-analyzer.conf")
     endif()
 endif()
 
@@ -429,106 +429,73 @@ target_link_libraries(${PROJECT_NAME}_platform
 )
 
 # ====================================================
-# Model sources
+# Hardware, engine and settings (no UI)
+# - src/hw:     GPIO chardev v2, UART (termios2 / soft), I2C, SPI, pads
+# - src/engine: pin behaviours, .pcs scripts and the Python runner
+# - src/core:   persisted settings
 # ====================================================
-file(GLOB_RECURSE MODEL_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/model/*.cpp"
+find_package(Threads REQUIRED)
+
+file(GLOB_RECURSE RTX_HW_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/hw/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp"
 )
 
-add_library(${PROJECT_NAME}_model
-    STATIC
-    ${MODEL_SOURCES}
-)
+add_library(${PROJECT_NAME}_hw STATIC ${RTX_HW_SOURCES})
 
-target_include_directories(${PROJECT_NAME}_model
+target_include_directories(${PROJECT_NAME}_hw
     PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/model"
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/hw
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/core
 )
+
+target_compile_definitions(${PROJECT_NAME}_hw
+    PUBLIC
+        APP_CONFIG_FILE="${APP_CONFIG_FILE}"
+        APP_VERSION="${PROJECT_VERSION}"
+)
+
+if(USE_DESKTOP)
+    target_compile_definitions(${PROJECT_NAME}_hw PUBLIC USE_DESKTOP=1)
+else()
+    target_compile_definitions(${PROJECT_NAME}_hw PUBLIC USE_DESKTOP=0)
+endif()
+
+target_link_libraries(${PROJECT_NAME}_hw PUBLIC Threads::Threads)
 
 # ====================================================
-# View sources
+# UI: themes, drawing helpers, shell and screens
 # ====================================================
-file(GLOB_RECURSE REACTIVE_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/reactive/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/reactive/*.cpp"
-)
-
-add_library(${PROJECT_NAME}_reactive
-    STATIC
-    ${REACTIVE_SOURCES}
-)
-
-target_include_directories(${PROJECT_NAME}_reactive
-    PUBLIC
-        ${LVGL_INCLUDE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/reactive
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/view
-)
-
-target_link_libraries(${PROJECT_NAME}_reactive
-    PUBLIC
-        lvgl
-)
-
 file(GLOB_RECURSE UI_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/view/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/view/*.cpp"  
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/ui/*.cpp"
 )
 
-add_library(${PROJECT_NAME}_view
-    STATIC
-    ${UI_SOURCES}
-)
+add_library(${PROJECT_NAME}_ui STATIC ${UI_SOURCES})
+# lv_point_precise_t is float on the device build and int32 on desktop; the
+# waveform code builds points from ints with brace initialisers.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(${PROJECT_NAME}_ui PRIVATE -Wno-narrowing)
+endif()
 
-target_include_directories(${PROJECT_NAME}_view
+target_include_directories(${PROJECT_NAME}_ui
     PUBLIC
         ${LVGL_INCLUDE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/view
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/view/screens
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/view/widgets
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ui/screens
         ${CMAKE_CURRENT_SOURCE_DIR}/src/app
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/reactive
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/viewmodel
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/model
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/logger
         ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
 )
 
-target_link_libraries(${PROJECT_NAME}_view
+target_link_libraries(${PROJECT_NAME}_ui
     PUBLIC
         lvgl
-        ${PROJECT_NAME}_reactive
+        logger
+        ${PROJECT_NAME}_hw
         ${PROJECT_NAME}_platform
 )
-
-# ====================================================
-# ViewModel sources
-# ====================================================
-file(GLOB_RECURSE VIEWMODEL_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/viewmodel/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/viewmodel/*.cpp"
-)
-
-add_library(${PROJECT_NAME}_viewmodel
-    STATIC
-    ${VIEWMODEL_SOURCES}
-)
-
-target_include_directories(${PROJECT_NAME}_viewmodel
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/viewmodel/"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/model"
-        ${LVGL_INCLUDE_DIR}
-)
-
-target_link_libraries(${PROJECT_NAME}_viewmodel
-    PUBLIC
-        lvgl
-        ${PROJECT_NAME}_reactive
-        ${PROJECT_NAME}_model
-        ${PROJECT_NAME}_platform
-)
-
 
 # ====================================================
 #   Core sources
@@ -573,10 +540,7 @@ target_include_directories(${PROJECT_NAME}_core
         ${LVGL_INCLUDE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src/app
         ${CMAKE_CURRENT_SOURCE_DIR}/src/logger
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/view/screens
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/view/widgets
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/viewmodel
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/model
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ui
         ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
 )
 
@@ -595,8 +559,8 @@ target_link_libraries(${PROJECT_NAME}_core
     PUBLIC
         lvgl
         logger
-        ${PROJECT_NAME}_view
-        ${PROJECT_NAME}_viewmodel
+        ${PROJECT_NAME}_ui
+        ${PROJECT_NAME}_hw
         ${PROJECT_NAME}_platform
 )
 
@@ -624,9 +588,8 @@ target_link_libraries(${PROJECT_NAME}
     PRIVATE
         ${PROJECT_NAME}_platform
         ${PROJECT_NAME}_core
-        ${PROJECT_NAME}_model
-        ${PROJECT_NAME}_view
-        ${PROJECT_NAME}_viewmodel
+        ${PROJECT_NAME}_ui
+        ${PROJECT_NAME}_hw
 )
 
 # Package deb
