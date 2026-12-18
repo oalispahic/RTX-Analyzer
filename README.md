@@ -27,6 +27,83 @@ It is built from the CardputerZero LVGL template (C++17, LVGL 9.5, CMake) and is
 | ![](screenshot/turbo_gpio_scripts.png) | ![](screenshot/phosphor_gpio_editor.png) |
 | ![](screenshot/turbo_wire_run.png) | ![](screenshot/phosphor_power.png) |
 
+## Install on a CardputerZero
+
+RTX Analyzer ships as a normal Debian package for the stock CardputerZero image. It installs like any other app
+and shows up in the launcher.
+
+### 1. Get the package
+
+Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
+[latest release](https://github.com/oalispahic/RTX-Analyzer/releases/latest). Then get it onto the device in one of these ways:
+
+- **Straight on the device**, if it is online:
+  ```sh
+  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.2.0/RTXAnalyzer_1.2.0_rev1_arm64.deb
+  ```
+- **From your computer over Wi-Fi**, replacing `pi` and the address with your device's user and IP:
+  ```sh
+  scp RTXAnalyzer_1.2.0_rev1_arm64.deb pi@192.168.1.10:~
+  ```
+- **On a USB stick or the SD card**, by copying the file across.
+
+### 2. Install it
+
+On the device (in a terminal, or over `ssh`):
+
+```sh
+sudo apt install ./RTXAnalyzer_1.2.0_rev1_arm64.deb
+```
+
+`apt` also installs the few libraries it needs (FreeType, libpng, libjpeg) if they are missing. The
+package installs:
+
+- the app as `/usr/bin/rtx_analyzer`;
+- its launcher entry and icon under `/usr/share/APPLaunch/`;
+- fonts and scripts under `/usr/share/rtx_analyzer/`;
+- default settings in `/etc/rtx-analyzer.conf`.
+
+Your own settings are saved in `~/.config/rtx-analyzer/`.
+
+### 3. Open it
+
+**RTX Analyzer** appears in the launcher. If it doesn't show up right away, reboot once. You can also start it
+from a terminal with `rtx_analyzer`.
+
+### Permissions
+
+On the stock image the default user can already use the GPIO, I2C, SPI and serial devices. If a page says
+*permission denied*, add your user to those groups, then log out and back in, or reboot:
+
+```sh
+sudo usermod -aG gpio,i2c,spi,dialout $USER
+```
+
+To use the header UART on pins 12/14, it must be enabled once, as described under
+[Power and IO bring-up](#power-and-io-bring-up).
+
+### Update or remove
+
+To update, install a newer `.deb` the same way. To remove the app:
+
+```sh
+sudo apt remove rtxanalyzer
+```
+
+### Build the package yourself
+
+If you'd rather build it, run this on any Linux PC (Ubuntu or Debian). You need CMake 3.31+, Ninja and
+`crossbuild-essential-arm64`:
+
+```sh
+git clone https://github.com/oalispahic/RTX-Analyzer && cd RTX-Analyzer
+cmake --preset cp0-cross -DAPP_INSTALL_SYSTEMD_SERVICE=OFF
+cmake --build --preset cp0-cross-rel
+cpack --preset cp0-cross-deb        # writes dist/RTXAnalyzer_<version>_rev1_arm64.deb
+```
+
+Then copy the `.deb` to the device and install it as in step 2.
+
 ## Pages
 
 The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock), WIRE, PWR (power) and SET (settings)**. Home has a
