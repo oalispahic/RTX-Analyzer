@@ -11,6 +11,7 @@
 #include "pin_engine.h"
 
 #include <cstdlib>
+#include <fstream>
 
 namespace ui {
 
@@ -58,8 +59,25 @@ bool set_grove_mux(AppContext& ctx, bool i2c, std::string& error) {
     if (!ctx.settings.drive_grove_mux) {
         return true;
     }
+    // On the stock image G4 belongs to the "grove_fun" gpio-led; use its
+    // sysfs node when it is visible (not inside spkg's sandbox).
+    {
+        std::ofstream led("/sys/class/leds/grove_fun/brightness");
+        if (led) {
+            led << (i2c ? 1 : 0);
+            led.flush();
+            if (led) {
+                return true;
+            }
+        }
+    }
     hw::LineConfig line{hw::Direction::Output, hw::Bias::Off, i2c ? 1 : 0, hw::Edge::None};
     if (!hw::Gpio::instance().claim(hw::kGroveMuxGpio, line, "grove-mux", error)) {
+        if (!i2c) {
+            error.clear();  // grove_fun boots as 0 = UART already
+            return true;
+        }
+        error = "Grove I2C needs grove_fun=1 (owned by the kernel LED driver)";
         return false;
     }
     hw::Gpio::instance().write(hw::kGroveMuxGpio, i2c ? 1 : 0);

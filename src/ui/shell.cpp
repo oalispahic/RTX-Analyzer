@@ -40,6 +40,8 @@ Shell::Shell(AppContext& ctx) : ctx_(ctx) {
     screens_.push_back(make_spi_screen(ctx_));
     screens_.push_back(make_gpio_screen(ctx_));
     screens_.push_back(make_clock_screen(ctx_));
+    screens_.push_back(make_wire_screen(ctx_));
+    screens_.push_back(make_power_screen(ctx_));
     screens_.push_back(make_settings_screen(ctx_));
 }
 

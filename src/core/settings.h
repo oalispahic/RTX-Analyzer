@@ -9,6 +9,7 @@
 #include "clock.h"
 #include "i2c.h"
 #include "pin_engine.h"
+#include "power.h"
 #include "serial.h"
 #include "spi.h"
 
@@ -53,6 +54,11 @@ struct Settings {
     hw::SpiConfig spi;
     std::string spi_tx{"9F 00 00 00"};
     hw::ClockConfig clock;
+    bool power_on_start{true};  // bring up 5V rails / EXT GPIO mode at launch
+    hw::PowerWants power;
+    int wire_mode{0};           // 0 UART loopback, 1 GPIO pair, 2 find wire
+    int wire_a{23};
+    int wire_b{22};
     std::vector<engine::PinSetup> pins;  // custom GPIO page drafts
     std::string last_script;
 };

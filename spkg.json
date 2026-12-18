@@ -1,7 +1,7 @@
 {
     "id": "com.github.oalispahic.rtx_analyzer",
     "name": "RTX Analyzer",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "platform": {
         "minimum": "1.0.0"
     },

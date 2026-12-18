@@ -14,7 +14,7 @@
 #include <algorithm>
 
 #ifndef APP_VERSION
-#define APP_VERSION "1.1.0"
+#define APP_VERSION "1.2.0"
 #endif
 
 namespace ui {
@@ -24,7 +24,7 @@ class SettingsScreen final : public Screen {
 public:
     using Screen::Screen;
 
-    const char* tab_name() const override { return "Settings"; }
+    const char* tab_name() const override { return "SET"; }
 
     void build(lv_obj_t* root) override {
         const auto& t = theme();

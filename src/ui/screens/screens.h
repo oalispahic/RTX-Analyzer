@@ -20,6 +20,8 @@ std::unique_ptr<Screen> make_i2c_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_spi_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_gpio_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_clock_screen(AppContext& ctx);
+std::unique_ptr<Screen> make_wire_screen(AppContext& ctx);
+std::unique_ptr<Screen> make_power_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_settings_screen(AppContext& ctx);
 
 // Pin strip colors from live usage (engine, scripts, protocol owners).

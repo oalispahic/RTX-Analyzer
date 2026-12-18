@@ -9,6 +9,7 @@
 
 #include "asset_manager.h"
 #include "clock.h"
+#include "power.h"
 #include "gpio.h"
 #include "linux_input.h"
 #include "logger.h"
@@ -148,7 +149,12 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         {"gpio_editor", {'r', ui::kKeyEnter}},
         {"clock", {ui::kKeyEsc, ui::kKeyEsc, ui::kKeyTab}},
         {"clock_run", {' '}},
-        {"settings", {' ', ui::kKeyTab}},
+        {"wire", {' ', ui::kKeyTab}},
+        {"wire_run", {' '}},
+        {"wire_gpio_run", {' ', ui::kKeyRight, ' '}},
+        {"wire_find_run", {' ', ui::kKeyRight, ' '}},
+        {"power", {' ', ui::kKeyLeft, ui::kKeyLeft, ui::kKeyTab}},
+        {"settings", {ui::kKeyTab}},
     };
 
 
@@ -234,6 +240,15 @@ int Application::run() {
     ctx.python_dir = python_dir.empty() ? std::string() : python_dir.string();
     engine::ScriptHost::instance().set_python_path(ctx.python_dir);
 
+    if (ctx.settings.power_on_start) {
+        const auto io = hw::IoPower::instance().bring_up(ctx.settings.power, ctx.simulate);
+        LOG_INFO("IO bring-up: expander {} | ext5v {} grove5v {} pins1/3-gpio {} | {}", io.expander_note,
+                 static_cast<int>(io.ext_5v.state), static_cast<int>(io.grove_5v.state),
+                 static_cast<int>(io.ext_gpio.state), io.uart.summary);
+    } else {
+        hw::IoPower::instance().check(ctx.settings.power, ctx.simulate);
+    }
+
     ui::Shell shell(ctx);
     shell.start();
     platform::set_global_key_listener(global_key_listener, &shell);
@@ -245,6 +260,7 @@ int Application::run() {
     if (const char* tour = std::getenv("RTX_TOUR")) {
         run_tour(shell, ctx, tour);
     } else {
+        uint32_t last_io = lv_tick_get();
         while (!shell.quit_requested()
 #if USE_DESKTOP
                && simulator_frame.process_events()
@@ -252,6 +268,11 @@ int Application::run() {
         ) {
             lv_timer_handler();
             lv_delay_ms(5);
+            // Keep the rails up: the expander has been seen to drop them.
+            if (ctx.settings.power_on_start && lv_tick_elaps(last_io) > 5000) {
+                last_io = lv_tick_get();
+                hw::IoPower::instance().bring_up(ctx.settings.power, ctx.simulate);
+            }
         }
     }
 
