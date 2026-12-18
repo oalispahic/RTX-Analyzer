@@ -5,6 +5,7 @@
  */
 
 #include "gpio.h"
+#include "power.h"
 
 #include <algorithm>
 #include <chrono>
@@ -262,6 +263,11 @@ bool Gpio::claim(int gpio, const LineConfig& config, const std::string& owner, s
         line.fd = request.fd;
         const int flags = fcntl(line.fd, F_GETFL);
         fcntl(line.fd, F_SETFL, flags | O_NONBLOCK);
+        if (gpio == 14 || gpio == 15) {
+            // The pin is now a plain GPIO; the kernel will not give it back
+            // to the UART on release.
+            IoPower::instance().note_uart_pins_used();
+        }
     }
 #endif
     lines_[gpio] = line;
@@ -338,6 +344,10 @@ void Gpio::release(int gpio) {
             ioctl(it->second.fd, GPIO_V2_LINE_SET_CONFIG_IOCTL, &line_config);
         }
         close(it->second.fd);
+        if ((gpio == 14 || gpio == 15) && lines_.count(gpio == 14 ? 15 : 14) == 0) {
+            std::string ignored;
+            IoPower::instance().restore_uart_pins(ignored);  // only works with /dev/gpiomem
+        }
     }
 #endif
     lines_.erase(it);

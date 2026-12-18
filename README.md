@@ -25,11 +25,12 @@ It is built from the CardputerZero LVGL template (C++17, LVGL 9.5, CMake) and is
 | ![](screenshot/turbo_i2c_scan.png) | ![](screenshot/phosphor_i2c_scan.png) |
 | ![](screenshot/turbo_gpio_marked_live.png) | ![](screenshot/phosphor_clock_run.png) |
 | ![](screenshot/turbo_gpio_scripts.png) | ![](screenshot/phosphor_gpio_editor.png) |
+| ![](screenshot/turbo_wire_run.png) | ![](screenshot/phosphor_power.png) |
 
 ## Pages
 
-The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock) and Settings**. Home has a tile for each page; press
-`1` to `6` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
+The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock), WIRE, PWR (power) and SET (settings)**. Home has a
+tile for each page; press `1` to `8` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
 to Home. Press `Esc` twice on Home to quit. Every page shows the EXT header strip at the top, with the pins in
 use highlighted, and the Grove port on the side.
 
@@ -105,6 +106,51 @@ presets, Enter types any value such as `32768`, `4k` or `12.5M`), then press `Sp
 
 The CardputerZero does not route any of the SoC's hardware clock (GPCLK) or hardware PWM pins to the EXT header,
 so these three are the fastest clocks the header can produce.
+
+### Wire checker
+
+The WIRE page tests a jumper or cable and tells you where to plug it. The two target pins light up in the header
+strip and are spelled out under the form. Press `Space` to start; the test repeats about 6 times a second, so you
+can wiggle the wire. When it passes twice in a row the panel turns green with a big check mark and **WIRE OK**.
+
+| Mode | Plug | What it does |
+| --- | --- | --- |
+| `UART` | pin 12 (TX) to pin 14 (RX) | Sends 24 random bytes on the hardware UART at the chosen baud and checks they come back unchanged. Reports bytes lost and bad bits |
+| `GPIO` | any two pins (A and B) | A drives high and low while B is held the opposite way by its pull-up / pull-down, so B must follow A. The free safe pins are watched for shorts |
+| `FIND` | between any of pins 1, 3, 5, 13 | Checks every pair of the safe pins (G26, G23, G22, G7) and names the pins the wire joins |
+
+`G9`-`G11`, `G14` and `G15` are SPI and UART pins. Using them as plain GPIO (GPIO mode, soft protocols, soft clock)
+switches them out of SPI/UART mode, and inside the spkg sandbox the app cannot switch them back, so the hardware
+UART/SPI on those pins stay off until reboot. The app warns when you pick one.
+
+### Power and IO bring-up
+
+On the CardputerZero the header 5V (pin 6), the Grove 5V and the pins 1/3 GPIO/USB switch are behind the M5IOE1 IO
+expander (I2C1, `0x4F`), and they all boot **off**. The stock image exposes them as `/sys/class/leds/ext_5v_out`,
+`grove_5v_out` and `ext_usb_gpio_fun`, but spkg's sandbox does not mount `/sys`. So at every launch the app:
+
+1. writes the sysfs LED nodes when they are visible (running outside the sandbox), otherwise
+2. sets the expander's output and mode registers directly over `/dev/i2c-1` (IO13 = EXT 5V, IO4 = Grove 5V,
+   IO1 low = pins 1/3 as G26/G23), next to the kernel driver, which keeps no register cache, and
+3. checks the header UART: `/dev/ttyS0` present, `8250.nr_uarts` not 0 on the kernel command line (that is what
+   `enable_uart=1` controls), and no `console=serial0` stealing it.
+
+While the app runs it re-checks every 5 seconds and puts back anything that dropped. The expander keeps its
+state after the app exits, until reboot, so the rails stay on for other tools too. The PWR page shows each
+rail (ON/OFF), lets you turn them on or off, turn the bring-up off, and press `Space` to apply now.
+
+What the app cannot do from inside the sandbox, because it needs root and a reboot, is enable the UART itself.
+If the PWR page says the UART is off or taken by the console, run this once on the device:
+
+```sh
+echo enable_uart=1 | sudo tee -a /boot/firmware/config.txt
+sudo sed -i 's/console=serial0,[0-9]* //' /boot/firmware/cmdline.txt
+sudo systemctl disable --now serial-getty@ttyS0
+sudo reboot
+```
+
+The Grove UART/I2C switch (G4, `grove_fun`) also belongs to the kernel LED driver. It boots as UART, which the app
+leaves alone; switching the Grove port to I2C only works when `/sys/class/leds/grove_fun` is writable.
 
 ### Settings
 
@@ -335,7 +381,8 @@ DESTDIR="$PWD/out" cmake --install build/cp0-cross --prefix /
 ### Source layout
 
 ```text
-src/hw/       GPIO (chardev v2), UART (termios2 + soft), I2C (kernel + soft), SPI (spidev + soft), pads, board pinout
+src/hw/       GPIO (chardev v2), UART (termios2 + soft), I2C (kernel + soft), SPI (spidev + soft), pads, board pinout,
+              clock outputs, power.cpp (M5IOE1 5V rails / EXT mode bring-up, UART check)
 src/engine/   pin behaviour engine, .pcs interpreter, Python runner
 src/core/     settings (INI in $SPKG_DATA_DIR/rtx-analyzer.conf)
 src/ui/       themes, drawing helpers, shell (tabs, footer, prompt, toast) and the screens

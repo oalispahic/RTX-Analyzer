@@ -192,6 +192,14 @@ bool load_settings(const std::string& path, Settings& s, std::string& error) {
     s.clock.hz = static_cast<uint32_t>(std::max(1, to_int(get("clock.hz"), static_cast<int>(s.clock.hz))));
     s.clock.duty = std::clamp(to_int(get("clock.duty"), s.clock.duty), 1, 99);
 
+    if (has("power.on_start")) s.power_on_start = to_bool(get("power.on_start"));
+    if (has("power.ext_5v")) s.power.ext_5v = to_bool(get("power.ext_5v"));
+    if (has("power.grove_5v")) s.power.grove_5v = to_bool(get("power.grove_5v"));
+    if (has("power.ext_gpio")) s.power.ext_gpio = to_bool(get("power.ext_gpio"));
+    s.wire_mode = std::clamp(to_int(get("wire.mode"), s.wire_mode), 0, 2);
+    s.wire_a = to_int(get("wire.a"), s.wire_a);
+    s.wire_b = to_int(get("wire.b"), s.wire_b);
+
     for (int gpio = 0; gpio < 28; ++gpio) {
         const std::string p = "pin" + std::to_string(gpio) + ".";
         if (!has(p + "behaviour")) {
@@ -258,6 +266,9 @@ bool save_settings(const std::string& path, const Settings& s, std::string& erro
         << "\ncs_active_high=" << yes(s.spi.cs_active_high) << "\ntx=" << s.spi_tx << "\n";
     out << "\n[clock]\ngpio=" << s.clock.gpio << "\nmethod=" << static_cast<int>(s.clock.method)
         << "\nhz=" << s.clock.hz << "\nduty=" << s.clock.duty << "\n";
+    out << "\n[power]\non_start=" << yes(s.power_on_start) << "\next_5v=" << yes(s.power.ext_5v)
+        << "\ngrove_5v=" << yes(s.power.grove_5v) << "\next_gpio=" << yes(s.power.ext_gpio) << "\n";
+    out << "\n[wire]\nmode=" << s.wire_mode << "\na=" << s.wire_a << "\nb=" << s.wire_b << "\n";
 
     for (const auto& pin : s.pins) {
         out << "\n[pin" << pin.gpio << "]\n";

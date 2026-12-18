@@ -9,6 +9,7 @@
 #include "board.h"
 #include "clock.h"
 #include "gpio.h"
+#include "power.h"
 #include "script.h"
 
 #include <algorithm>
@@ -42,17 +43,17 @@ public:
 
         const auto& s = ctx_.settings;
         const int count = static_cast<int>(modes().size());
-        constexpr int kCols = 3;
-        constexpr int kW = 100;
+        constexpr int kCols = 4;
+        constexpr int kW = 74;
         constexpr int kH = 54;
         for (int i = 0; i < count; ++i) {
             const auto& m = modes()[static_cast<size_t>(i)];
-            const int x = 6 + (i % kCols) * (kW + 4);
+            const int x = 6 + (i % kCols) * (kW + 3);
             const int y = 42 + (i / kCols) * (kH + 4);
             const bool on = i == selected_;
             box(root, x, y, kW, kH, on ? t.tile : t.field, on ? t.accent : t.border, 4);
             text(root, x + 6, y + 3, m.name, on ? t.accent : t.text, t.big);
-            text(root, x + kW - 18, y + 5, std::to_string(i + 1), on ? t.accent : t.dim, t.font, 12,
+            text(root, x + kW - 16, y + 5, std::to_string(i + 1), on ? t.accent : t.dim, t.font, 12,
                  LV_TEXT_ALIGN_RIGHT);
             text(root, x + 6, y + 22, m.desc, t.dim, t.small, kW - 10);
             text(root, x + 6, y + 37, status(i, s), on ? t.link : t.muted, t.small, kW - 10);
@@ -60,7 +61,7 @@ public:
     }
 
     std::vector<Hint> hints() const override {
-        return {{"1-6", "pick"},
+        return {{"1-8", "pick"},
                 {LV_SYMBOL_NEW_LINE, std::string("open ") + modes()[static_cast<size_t>(selected_)].name, true},
                 {"Tab", "next"},
                 {"Esc Esc", "quit"}};
@@ -82,7 +83,7 @@ public:
                 return true;
             case kKeyUp:
             case kKeyDown:
-                selected_ = (selected_ + 3) % 6;
+                selected_ = (selected_ + 4) % 8;
                 return true;
             case kKeyEnter:
                 ctx_.shell->show_tab(modes()[static_cast<size_t>(selected_)].tab);
@@ -102,12 +103,14 @@ public:
 private:
     static const std::vector<Mode>& modes() {
         static const std::vector<Mode> list{
-            {"UART", "Serial terminal", {12, 14, 4}, 1},
-            {"I2C", "Scan, read, write", {8, 10}, 2},
-            {"SPI", "Duplex transfer", {7, 9, 11, 13}, 3},
-            {"GPIO", "Pins + scripts", {1, 3, 5}, 4},
-            {"CLOCK", "Square-wave out", {7, 12}, 5},
-            {"SETUP", "Theme & hardware", {}, 6},
+            {"UART", "Terminal", {12, 14, 4}, 1},
+            {"I2C", "Scan, r/w", {8, 10}, 2},
+            {"SPI", "Transfer", {7, 9, 11, 13}, 3},
+            {"GPIO", "Pins, scripts", {1, 3, 5}, 4},
+            {"CLOCK", "Square wave", {7, 12}, 5},
+            {"WIRE", "Cable check", {12, 14}, 6},
+            {"POWER", "5V + UART", {6, 12, 14}, 7},
+            {"SETUP", "Theme, hw", {}, 8},
         };
         return list;
     }
@@ -143,8 +146,18 @@ private:
                 }
                 return hw::gpio_name(s.clock.gpio) + " " + human_hz(s.clock.hz);
             }
-            case 5:
-                return s.theme == core::ThemeId::Turbo ? "Turbo+ theme" : "Phosphor+ theme";
+            case 5: {
+                static const char* modes[] = {"UART loop", "GPIO pair", "find"};
+                return modes[std::clamp(s.wire_mode, 0, 2)];
+            }
+            case 6: {
+                const auto st = hw::IoPower::instance().last();
+                const bool on = st.ext_5v.state == hw::RailState::On;
+                return std::string(on ? "5V on" : "5V off") +
+                       (st.uart.device_ok && st.uart.enabled && !st.uart.console_on_uart ? " UART" : " !UART");
+            }
+            case 7:
+                return s.theme == core::ThemeId::Turbo ? "Turbo+" : "Phosphor+";
         }
         return "";
     }
