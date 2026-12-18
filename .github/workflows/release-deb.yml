@@ -1,0 +1,47 @@
+# Builds the arm64 .deb for a stock CardputerZero and attaches it to the
+# GitHub release of the pushed tag (v1.2.0, ...).
+name: Release .deb
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and release, e.g. v1.2.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y crossbuild-essential-arm64 ninja-build dpkg-dev
+          pip install --user "cmake>=3.31"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build and package
+        run: |
+          cmake --preset cp0-cross \
+            -DAPP_INSTALL_SYSTEMD_SERVICE=OFF \
+            -DAPP_FRAMEBUFFER_DEVICE=/dev/fb_lcd \
+            "-DAPP_MAINTAINER=Omar Alispahic <oalispahic@users.noreply.github.com>"
+          cmake --build --preset cp0-cross-rel
+          cpack --preset cp0-cross-deb
+          ls -l dist/*.deb
+
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: dist/*.deb
+          fail_on_unmatched_files: true
