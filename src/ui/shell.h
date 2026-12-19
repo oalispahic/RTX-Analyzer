@@ -60,12 +60,36 @@ enum class Tone {
     Error,
 };
 
+// What the shell draws around a screen.
+enum class Chrome {
+    Standard,  // tab bar, title row, footer
+    Bare,      // footer only: the screen draws its own top bar
+    None,      // nothing: full-screen views such as the console
+};
+
+// Modes of the hold-Tab pin map.
+enum class PinMapMode {
+    Gpio,
+    Uart,
+    I2c,
+    Spi,
+};
+
 class Screen {
 public:
     explicit Screen(AppContext& ctx) : ctx_(ctx) {}
     virtual ~Screen() = default;
 
     virtual const char* tab_name() const = 0;
+    virtual Chrome chrome() const { return Chrome::Standard; }
+    virtual std::string title() const { return tab_name(); }
+    virtual std::string subtitle() const { return ""; }
+    virtual uint32_t subtitle_color() const { return kNone; }
+    // Header pad colour for a header pin (1..14), kNone for the default.
+    virtual uint32_t pad_color(int header_number) const;
+    virtual PinMapMode pin_map_mode() const { return PinMapMode::Gpio; }
+    // The pin map's Enter on a GPIO: show it on this screen. True if handled.
+    virtual bool focus_gpio(int) { return false; }
     virtual void build(lv_obj_t* root) = 0;
     virtual std::vector<Hint> hints() const = 0;
     virtual bool on_key(const Key& key) = 0;
@@ -100,6 +124,8 @@ public:
     void prompt(const std::string& title, const std::string& initial, const std::string& help, PromptDone done);
 
     bool handle_key(uint32_t key, bool long_press);
+    bool pin_map_open() const { return pin_map_open_; }
+    void open_pin_map();
     void handle_release(uint32_t key);
     void tick();
     bool quit_requested() const { return quit_; }
@@ -107,12 +133,16 @@ public:
 
     // Scripted key presses for headless screenshots (RTX_TOUR).
     void inject(uint32_t key) { handle_key(key, false); handle_release(key); }
+    // A key held past the long-press time (no release: the pin map stays up).
+    void inject_hold(uint32_t key) { handle_key(key, false); handle_key(key, true); }
     void render_now();
 
 private:
     void render();
     void draw_overlays(lv_obj_t* root);
     bool prompt_key(const Key& key);
+    bool pin_map_key(const Key& key);
+    void draw_pin_map(lv_obj_t* root);
     uint32_t map_arrow_letters(uint32_t code) const;
 
     AppContext& ctx_;
@@ -129,6 +159,12 @@ private:
     uint32_t toast_until_{0};
     bool exit_armed_{false};
     uint32_t last_home_esc_{0};
+
+    bool pin_map_open_{false};
+    PinMapMode pin_map_mode_{PinMapMode::Gpio};
+    int pin_map_cursor_{2};   // index in display order (odd row 0..6, even row 7..13)
+    int tab_before_hold_{0};
+    uint32_t pin_map_ticks_{0};  // Tab switches on press; a hold returns here
 
     bool prompt_open_{false};
     std::string prompt_title_;

@@ -120,60 +120,91 @@ void pump(int ms) {
     }
 }
 
-// RTX_TOUR=<dir>: renders every page in both themes, saves screenshots and
+// RTX_TOUR=<dir>: renders every page in every theme (RTX_TOUR_THEME=modern for one), saves screenshots and
 // exits. Used to review the layouts without a device.
 void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
 
     struct Step {
-        const char* name;
+        const char* name;  // empty: no screenshot
+        int tab;           // >= 0: switch to this tab first
         std::vector<uint32_t> keys;
+        bool hold_tab{false};
     };
+    using namespace ui;
     const std::vector<Step> steps = {
-        {"home", {}},
-        {"uart_setup", {ui::kKeyTab}},
-        {"uart_term", {'o', 'h', 'i', ui::kKeyEnter}},
-        {"i2c_scan", {ui::kKeyEsc, ui::kKeyTab}},
-        {"i2c_access", {ui::kKeyEnter}},
-        {"spi", {ui::kKeyEsc, ui::kKeyTab, ' '}},
-        {"gpio_pins", {ui::kKeyTab}},
-        {"gpio_marked", {'m', ui::kKeyDown, 'm'}},
-        {"gpio_behaviour", {ui::kKeyEnter}},
-        {"gpio_blink", {'4', 'a'}},
-        {"gpio_pins_live", {ui::kKeyEsc}},
-        {"gpio_voltage", {'v'}},
-        {"gpio_scripts", {ui::kKeyEsc, 'o', 'M', 's'}},
-        {"gpio_python_run", {'r'}},
-        {"gpio_pcs_run", {'r', ui::kKeyDown, 'r'}},
-        {"gpio_editor", {'r', ui::kKeyEnter}},
-        {"clock", {ui::kKeyEsc, ui::kKeyEsc, ui::kKeyTab}},
-        {"clock_run", {' '}},
-        {"wire", {' ', ui::kKeyTab}},
-        {"wire_run", {' '}},
-        {"wire_gpio_run", {' ', ui::kKeyRight, ' '}},
-        {"wire_find_run", {' ', ui::kKeyRight, ' '}},
-        {"power", {' ', ui::kKeyLeft, ui::kKeyLeft, ui::kKeyTab}},
-        {"settings", {ui::kKeyTab}},
+        {"home", 0, {}},
+        {"uart_setup", 1, {}},
+        {"uart_term", -1, {'o', 'h', 'e', 'l', 'p', kKeyEnter, 'l', 'e', 'd', ' ', 'o', 'n', kKeyEnter}},
+        {"uart_term_scroll", -1, {kKeyUp, kKeyUp, kKeyUp}},
+        {"uart_console", -1, {6, kKeyEnd}},
+        {"uart_console_scroll", -1, {kKeyUp, kKeyUp, kKeyUp, kKeyUp}},
+        {"", -1, {kKeyEsc, kKeyEsc}},
+        {"pinmap_uart", -1, {}, true},
+        {"pinmap_gpio", -1, {'.', '.', '.'}},
+        {"", -1, {kKeyEsc}},
+        {"i2c_scan", 2, {}},
+        {"i2c_access", -1, {kKeyEnter}},
+        {"spi", 3, {}},
+        {"spi_run", -1, {' '}},
+        {"gpio_pins", 4, {}},
+        {"gpio_marked", -1, {'m', kKeyDown, 'm'}},
+        {"gpio_behaviour", -1, {kKeyEnter}},
+        {"gpio_blink", -1, {'4', 'a'}},
+        {"gpio_param_edit", -1, {kKeyDown, kKeyEnter}},
+        {"gpio_pins_live", -1, {kKeyEsc, kKeyEsc}},
+        {"gpio_voltage", -1, {'v'}},
+        {"gpio_scripts", -1, {kKeyEsc, 'o', 's'}},
+        {"gpio_python_run", -1, {'r'}},
+        {"gpio_pcs_run", -1, {'r', kKeyDown, 'r'}},
+        {"gpio_editor", -1, {kKeyEnter}},
+        {"", -1, {kKeyEsc}},
+        {"clock", 5, {}},
+        {"clock_run", -1, {' '}},
+        {"", -1, {' '}},
+        {"wire", 6, {}},
+        {"wire_run", -1, {' '}},
+        {"wire_gpio_run", -1, {' ', kKeyRight, ' '}},
+        {"wire_find_run", -1, {' ', kKeyRight, ' '}},
+        {"", -1, {' '}},
+        {"power", 7, {}},
+        {"settings", 8, {}},
     };
 
-
-    for (int pass = 0; pass < 2; ++pass) {
-        const auto id = pass == 0 ? core::ThemeId::Turbo : core::ThemeId::Phosphor;
+    const std::vector<std::pair<core::ThemeId, const char*>> themes = {
+        {core::ThemeId::Modern, "modern_"}, {core::ThemeId::Turbo, "turbo_"}, {core::ThemeId::Phosphor, "phosphor_"}};
+    const char* only = std::getenv("RTX_TOUR_THEME");
+    for (const auto& [id, prefix] : themes) {
+        if (only && std::string(only) + "_" != prefix) {
+            continue;
+        }
         ctx.settings.theme = id;
         ui::set_theme(id);
+        engine::ScriptHost::instance().stop();
         shell.show_tab(0);
         shell.invalidate();
         pump(100);
         for (const auto& step : steps) {
+            if (step.tab >= 0) {
+                shell.show_tab(step.tab);
+                pump(60);
+            }
             for (auto key : step.keys) {
                 shell.inject(key);
                 pump(60);
             }
+            if (step.hold_tab) {
+                shell.inject_hold(ui::kKeyTab);
+                pump(60);
+            }
+            if (!step.name[0]) {
+                continue;
+            }
             pump(std::string(step.name).find("_run") != std::string::npos ? 2500 : 400);
             shell.render_now();
             const auto result = platform::screenshot::capture_active_screen();
-            const std::string target = dir + "/" + (pass == 0 ? "turbo_" : "phosphor_") + step.name + ".png";
+            const std::string target = dir + "/" + prefix + step.name + ".png";
             if (result.success) {
                 std::filesystem::rename(result.path, target, ec);
                 LOG_INFO("tour: {}", target);
@@ -181,6 +212,8 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
                 LOG_WARN("tour screenshot failed: {}", result.error);
             }
         }
+        engine::ScriptHost::instance().stop();
+        hw::ClockOut::instance().stop();
     }
 }
 
@@ -210,7 +243,10 @@ int Application::run() {
         }
     }
     if (const char* forced = std::getenv("RTX_THEME")) {
-        ctx.settings.theme = std::string(forced) == "phosphor" ? core::ThemeId::Phosphor : core::ThemeId::Turbo;
+        const std::string theme = forced;
+        ctx.settings.theme = theme == "phosphor" ? core::ThemeId::Phosphor
+                             : theme == "turbo"  ? core::ThemeId::Turbo
+                                                 : core::ThemeId::Modern;
     }
 
     bool chip_ok = false;

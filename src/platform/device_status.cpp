@@ -69,6 +69,8 @@ void read_battery(DeviceStatus& status) {
 
         status.battery_percent = read_int_file(entry.path() / "capacity");
         status.battery_present = status.battery_percent >= 0;
+        const int32_t uv = read_int_file(entry.path() / "voltage_now");
+        status.battery_mv = uv > 0 ? uv / 1000 : -1;
         std::string battery_state;
         status.battery_charging = read_text_file(entry.path() / "status", battery_state) &&
                                   battery_state == "Charging";

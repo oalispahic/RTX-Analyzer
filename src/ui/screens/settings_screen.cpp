@@ -1,5 +1,5 @@
 /*
- * RTX Analyzer - Settings: theme (Turbo+ / Phosphor+), Grove, hardware.
+ * RTX Analyzer - Settings: theme (Turbo+ / Modern / Phosphor+), Grove, hardware.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,6 +10,7 @@
 #include "gpio.h"
 #include "pin_engine.h"
 #include "script.h"
+#include "settings.h"
 
 #include <algorithm>
 
@@ -26,50 +27,27 @@ public:
 
     const char* tab_name() const override { return "SET"; }
 
-    void build(lv_obj_t* root) override {
-        const auto& t = theme();
-        text(root, 6, 17, "SETTINGS", t.accent, t.font);
-        text(root, 70, 18, "saved to " + ctx_.settings_path, t.muted, t.small, 244);
+    std::string title() const override { return "Settings"; }
+    std::string subtitle() const override {
+        return note_.empty() ? std::string("v") + APP_VERSION + " · saved as you go" : note_;
+    }
+    uint32_t subtitle_color() const override { return note_.empty() ? kNone : theme().warn; }
 
+    void build(lv_obj_t* root) override {
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        constexpr int kVisible = 7;
+        constexpr int kVisible = 4;
         scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
-        draw_form(root, 6, 32, 200, 74, kVisible, list, focus_, scroll_, 15);
-
-        // Theme preview swatches and about box.
-        const int x = 210;
-        box(root, x, 32, 104, 56, t.code_bg, t.border, 2);
-        text(root, x + 4, 34, "ABOUT", t.dim, t.small);
-        text(root, x + 4, 44, std::string("RTX Analyzer v") + APP_VERSION, t.text, t.small, 98);
-        text(root, x + 4, 54, hw::Gpio::instance().chip_description(), t.muted, t.small, 98);
-        text(root, x + 4, 64, ctx_.simulate ? "hardware: simulated" : "hardware: real", ctx_.simulate ? t.warn : t.out,
-             t.small, 98);
-        text(root, x + 4, 74, "scripts: " + core::scripts_dir(), t.muted, t.small, 98);
-
-        box(root, x, 92, 104, 60, t.code_bg, t.border, 2);
-        text(root, x + 4, 94, "THEME", t.dim, t.small);
-        swatch(root, x + 4, 106, core::ThemeId::Turbo, "TURBO+");
-        swatch(root, x + 54, 106, core::ThemeId::Phosphor, "PHOSPHOR+");
-        if (!note_.empty()) {
-            text(root, 6, 126, note_, t.warn, t.small, 200);
-        }
+        draw_form(root, 8, kContentY + 1, 302, 82, kVisible, list, focus_, scroll_, 25);
     }
 
     std::vector<Hint> hints() const override {
-        return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                {"T", "theme", true},
-                {"Esc", "home"}};
+        return {{"↑↓", "Row"}, {"‹ ›", "Change", true}, {"Esc", "Home"}};
     }
 
     bool on_key(const Key& key) override {
         auto list = fields();
         const int count = static_cast<int>(list.size());
-        if (key.is('t')) {
-            toggle_theme();
-            return true;
-        }
         switch (key.code) {
             case kKeyUp:
                 focus_ = (focus_ - 1 + count) % count;
@@ -97,21 +75,9 @@ public:
     }
 
 private:
-    void swatch(lv_obj_t* root, int x, int y, core::ThemeId id, const char* name) {
-        const auto& t = theme();
-        const bool active = ctx_.settings.theme == id;
-        const uint32_t bg = id == core::ThemeId::Turbo ? 0x0F1F8F : 0x030C06;
-        const uint32_t fg = id == core::ThemeId::Turbo ? 0xFFE45C : 0x4DFF7A;
-        box(root, x, y, 46, 30, bg, active ? t.accent : t.border, 2);
-        text(root, x + 3, y + 3, "A>_", fg, t.small);
-        text(root, x + 3, y + 15, active ? "active" : "", fg, t.small);
-        text(root, x, y + 32, name, active ? t.accent : t.muted, t.small, 50);
-    }
-
-    void toggle_theme() {
-        ctx_.settings.theme =
-            ctx_.settings.theme == core::ThemeId::Turbo ? core::ThemeId::Phosphor : core::ThemeId::Turbo;
-        set_theme(ctx_.settings.theme);
+    void set_theme_id(core::ThemeId id) {
+        ctx_.settings.theme = id;
+        set_theme(id);
         ctx_.save();
         invalidate();
     }
@@ -121,13 +87,26 @@ private:
         std::vector<Field> list;
 
         Field theme_field{"Theme"};
-        theme_field.options = {"TURBO+", "PHOSPHOR+"};
-        theme_field.selected = s.theme == core::ThemeId::Turbo ? 0 : 1;
-        theme_field.change = [this](int) { toggle_theme(); };
+        theme_field.options = {"Turbo+", "Modern", "Phosphor"};
+        theme_field.selected = static_cast<int>(s.theme);
+        theme_field.change = [this, &s](int d) {
+            set_theme_id(static_cast<core::ThemeId>((static_cast<int>(s.theme) + d + 3) % 3));
+        };
         list.push_back(theme_field);
 
+        Field sim{"Sim mode"};
+        sim.options = {"fake devices, no wiring", "real hardware"};
+        sim.is_switch = true;
+        sim.selected = s.simulate ? 0 : 1;
+        sim.change = [this, &s](int) {
+            s.simulate = !s.simulate;
+            ctx_.save();
+            note_ = "sim mode applies after a restart";
+        };
+        list.push_back(sim);
+
         Field grove{"Grove side"};
-        grove.options = {"RIGHT", "LEFT"};
+        grove.options = {"Right", "Left"};
         grove.selected = s.grove_left ? 1 : 0;
         grove.change = [this, &s](int) {
             s.grove_left = !s.grove_left;
@@ -135,8 +114,18 @@ private:
         };
         list.push_back(grove);
 
+        Field size{"Text size"};
+        size.options = {"S", "M", "L"};
+        size.selected = s.text_size;
+        size.note = "terminal";
+        size.change = [this, &s](int d) {
+            s.text_size = std::clamp(s.text_size + d, 0, 2);
+            ctx_.save();
+        };
+        list.push_back(size);
+
         Field mux{"Grove mux"};
-        mux.options = {"AUTO G4", "OFF"};
+        mux.options = {"Auto G4", "Off"};
         mux.selected = s.drive_grove_mux ? 0 : 1;
         mux.change = [this, &s](int) {
             s.drive_grove_mux = !s.drive_grove_mux;
@@ -146,16 +135,6 @@ private:
             ctx_.save();
         };
         list.push_back(mux);
-
-        Field hardware{"Hardware"};
-        hardware.options = {"AUTO", "SIM"};
-        hardware.selected = s.simulate ? 1 : 0;
-        hardware.change = [this, &s](int) {
-            s.simulate = !s.simulate;
-            ctx_.save();
-            note_ = "hardware mode applies after a restart";
-        };
-        list.push_back(hardware);
 
         Field chip{"GPIO chip"};
         chip.value = s.gpio_chip;
@@ -174,7 +153,7 @@ private:
         list.push_back(chip);
 
         Field release{"On exit"};
-        release.options = {"RELEASE", "KEEP"};
+        release.options = {"Release", "Keep"};
         release.selected = s.release_on_exit ? 0 : 1;
         release.change = [this, &s](int) {
             s.release_on_exit = !s.release_on_exit;
@@ -184,6 +163,7 @@ private:
 
         Field stop{"Stop all"};
         stop.value = "free every pin";
+        stop.note = hw::Gpio::instance().chip_description();
         stop.activate = [this]() {
             engine::ScriptHost::instance().stop();
             engine::PinEngine::instance().stop_all();

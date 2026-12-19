@@ -36,55 +36,56 @@ public:
 
     void on_enter() override { fix_method(); }
 
+    std::string title() const override { return "Clock out"; }
+    std::string subtitle() const override {
+        const auto st = hw::ClockOut::instance().status();
+        if (!st.error.empty()) {
+            return st.error;
+        }
+        return st.running ? "● running " + precise_hz(st.actual_hz) : "stopped";
+    }
+    uint32_t subtitle_color() const override {
+        const auto st = hw::ClockOut::instance().status();
+        if (!st.error.empty()) return theme().error;
+        return st.running ? theme().out : kNone;
+    }
+    uint32_t pad_color(int number) const override {
+        const auto st = hw::ClockOut::instance().status();
+        const int g = st.running ? st.config.gpio : ctx_.settings.clock.gpio;
+        if (hw::ext_header()[static_cast<size_t>(number - 1)].gpio == g) {
+            return st.running ? theme().out : theme().accent;
+        }
+        return usage_color(number);
+    }
+
     void build(lv_obj_t* root) override {
         const auto& t = theme();
         auto& c = ctx_.settings.clock;
         const auto st = hw::ClockOut::instance().status();
-        const int shown_gpio = st.running ? st.config.gpio : c.gpio;
-        draw_pin_strip(root, [&](int number) {
-            const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];
-            if (pin.gpio == shown_gpio) {
-                return st.running ? PinStyle{t.pwm, 0x000000} : highlight_style();
-            }
-            return usage_style(number);
-        });
 
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        draw_form(root, 8, 44, 180, 64, 5, list, focus_, 0, 16);
+        constexpr int kVisible = 3;
+        scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
+        draw_form(root, 8, kContentY + 1, 302, 64, kVisible, list, focus_, scroll_, 25);
 
-        // Right: live state and waveform.
-        const int px = 192;
-        const int pw = 122;
-        box(root, px, 44, pw, 78, t.code_bg, st.running ? t.pwm : t.border, 3);
-        if (st.running) {
-            chip(root, px + 6, 48, "RUNNING", t.pwm, 0x000000, t.small, 4, 13);
-            text(root, px + 6, 64, precise_hz(st.actual_hz), t.accent, t.big, pw - 12);
-            text(root, px + 6, 84, hw::gpio_with_pin(st.config.gpio) + "  " + hw::clock_method_name(st.config.method),
-                 t.text, t.small, pw - 12);
-        } else {
-            chip(root, px + 6, 48, "STOPPED", t.field, t.dim, t.small, 4, 13);
-            text(root, px + 6, 64, human_hz(c.hz), t.text, t.big, pw - 12);
-            text(root, px + 6, 84, "Space to start", t.muted, t.small, pw - 12);
-        }
-        draw_wave(root, px + 8, 100, pw - 16, st.running ? st.config.duty : c.duty,
-                  c.method == hw::ClockMethod::Soft ? c.duty : 50, st.running);
-
-        std::string note = st.error.empty() ? st.note : "! " + st.error;
-        if (note.empty()) {
-            note = method_note(c.method);
-        }
-        text(root, 8, 128, note, st.error.empty() ? t.dim : t.warn, t.small, 306);
-        text(root, 8, 141, "Max: G11 SPI 62.5 MHz \xC2\xB7 G14 UART 2 MHz \xC2\xB7 soft 50 kHz", t.muted,
-             t.small, 306);
+        const int y = kContentY + 77;
+        const int duty = c.method == hw::ClockMethod::Soft ? c.duty : 50;
+        const int period = c.hz >= 100000 ? 14 : (c.hz >= 1000 ? 20 : 28);
+        polyline(root, square_wave(8, 192, y + 3, y + 21, period, st.running ? st.config.duty : duty),
+                 st.running ? t.out : t.muted, 2);
+        box(root, 8, y + 23, 192, 1, t.border);
+        const int bw = 104;
+        button(root, kScreenW - 8 - bw, y, bw, 24, st.running ? "Stop" : "Start",
+               st.running ? ButtonKind::Danger : ButtonKind::Primary);
     }
 
     std::vector<Hint> hints() const override {
-        return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                {LV_SYMBOL_NEW_LINE, "type Hz"},
-                {"Spc", hw::ClockOut::instance().running() ? "stop" : "start", true},
-                {"Esc", "home"}};
+        return {{"↑↓", "Row"},
+                {"‹ ›", "Set"},
+                {"Spc", hw::ClockOut::instance().running() ? "Stop" : "Start", true},
+                {"E", "Hz"},
+                {"Esc", "Home"}};
     }
 
     bool on_key(const Key& key) override {
@@ -92,6 +93,10 @@ public:
         const int count = static_cast<int>(list.size());
         if (key.code == ' ') {
             toggle();
+            return true;
+        }
+        if (key.is('e') && list[static_cast<size_t>(focus_)].activate) {
+            list[static_cast<size_t>(focus_)].activate();
             return true;
         }
         switch (key.code) {
@@ -109,15 +114,9 @@ public:
                 }
                 return true;
             }
-            case kKeyEnter: {
-                auto& f = list[static_cast<size_t>(focus_)];
-                if (f.activate) {
-                    f.activate();
-                } else {
-                    toggle();
-                }
+            case kKeyEnter:
+                toggle();
                 return true;
-            }
             default:
                 return false;
         }
@@ -183,7 +182,7 @@ private:
         auto& c = ctx_.settings.clock;
         std::vector<Field> list;
 
-        Field pin{"Pin", hw::gpio_with_pin(c.gpio)};
+        Field pin{"Pin", pin_label(c.gpio)};
         pin.change = [this, &c](int dir) {
             c.gpio = hw::cycle_gpio(c.gpio, dir);
             c.method = hw::clock_methods_for(c.gpio).front();
@@ -192,6 +191,7 @@ private:
         list.push_back(pin);
 
         Field method{"Method"};
+        method.note = method_note(c.method);
         const auto methods = hw::clock_methods_for(c.gpio);
         for (auto m : methods) {
             method.options.emplace_back(hw::clock_method_name(m));
@@ -207,8 +207,8 @@ private:
         };
         list.push_back(method);
 
-        Field freq{"Frequency", human_hz(c.hz)};
-        freq.note = "max " + human_hz(hw::clock_max_hz(c.method));
+        Field freq{"Freq", human_hz(c.hz)};
+        freq.note = period_note(c.hz);
         freq.change = [this, &c](int dir) {
             c.hz = cycle_preset(hw::clock_presets(c.method), c.hz, dir);
             changed();
@@ -233,32 +233,35 @@ private:
         };
         list.push_back(duty);
 
-        Field run{"Output", hw::ClockOut::instance().running() ? "[ stop ]" : "[ start ]"};
-        run.activate = [this] { toggle(); };
-        list.push_back(run);
+        // Pin, frequency and duty first, as on the design.
+        std::swap(list[1], list[2]);  // Pin Freq Method Duty
+        std::swap(list[2], list[3]);  // Pin Freq Duty Method
         return list;
     }
 
-    static void draw_wave(lv_obj_t* root, int x, int y, int w, int, int duty, bool live) {
-        const auto& t = theme();
-        const int hi = y;
-        const int lo = y + 14;
-        const int period = 24;
-        const int high = std::max(2, period * duty / 100);
-        std::vector<lv_point_precise_t> pts;
-        int px = x;
-        pts.push_back({static_cast<lv_value_precise_t>(px), static_cast<lv_value_precise_t>(lo)});
-        while (px + period <= x + w) {
-            pts.push_back({static_cast<lv_value_precise_t>(px), static_cast<lv_value_precise_t>(hi)});
-            pts.push_back({static_cast<lv_value_precise_t>(px + high), static_cast<lv_value_precise_t>(hi)});
-            pts.push_back({static_cast<lv_value_precise_t>(px + high), static_cast<lv_value_precise_t>(lo)});
-            pts.push_back({static_cast<lv_value_precise_t>(px + period), static_cast<lv_value_precise_t>(lo)});
-            px += period;
-        }
-        polyline(root, pts, live ? t.pwm : t.muted, 2);
+    static std::string pin_label(int gpio) {
+        const auto* pin = hw::header_pin_for_gpio(gpio);
+        return hw::gpio_name(gpio) + (pin ? " · " + std::to_string(pin->number) : std::string());
     }
 
-    int focus_{2};
+    static std::string period_note(uint32_t hz) {
+        if (hz == 0) {
+            return "";
+        }
+        char buffer[32];
+        const double us = 1e6 / hz;
+        if (us >= 1000) {
+            std::snprintf(buffer, sizeof(buffer), "period %.3g ms", us / 1000);
+        } else if (us >= 1) {
+            std::snprintf(buffer, sizeof(buffer), "period %.3g µs", us);
+        } else {
+            std::snprintf(buffer, sizeof(buffer), "period %.3g ns", us * 1000);
+        }
+        return buffer;
+    }
+
+    int focus_{0};
+    int scroll_{0};
     int ticks_{0};
 };
 

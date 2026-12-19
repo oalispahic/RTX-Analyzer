@@ -7,9 +7,11 @@
 #pragma once
 
 #include "draw.h"
+#include "pin_engine.h"
 #include "shell.h"
 
 #include <memory>
+#include <initializer_list>
 #include <string>
 
 namespace ui {
@@ -24,11 +26,36 @@ std::unique_ptr<Screen> make_wire_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_power_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_settings_screen(AppContext& ctx);
 
-// Pin strip colors from live usage (engine, scripts, protocol owners).
-PinStyle usage_style(int header_number);
-PinStyle highlight_style();
-// Grove column cells for the current mux use: "uart", "i2c" or "" (idle).
-std::vector<std::pair<std::string, PinStyle>> grove_cells(const std::string& use, bool highlight);
+// Header pad colour from live usage (engine, scripts, protocol owners):
+// green out, cyan in, pink PWM, yellow protocol; kNone when unused.
+uint32_t usage_color(int header_number);
+// Pad colour that marks the header pins in `numbers` yellow, others by usage.
+uint32_t pads_with(int header_number, std::initializer_list<int> numbers);
+
+// One-line summary of a pin's behaviour ("blink 500 ms 50 %").
+std::string behaviour_summary(const engine::PinSetup& setup);
+// Short role for a pin-map cell ("blink", "input", "free").
+std::string behaviour_role(const engine::PinSetup& setup);
+
+// Hold-Tab pin map cells.
+enum class PinCellState {
+    InUse,
+    Free,
+    NotInMode,
+    Locked,
+    Power,
+};
+
+struct PinCell {
+    std::string big;   // "G22", "5V"
+    std::string role;  // "blink", "TX", "gnd"
+    std::string info;  // "Pin 5 · G22 Blink 500 ms · OUT"
+    PinCellState state{PinCellState::NotInMode};
+};
+
+PinCell pin_map_cell(const AppContext& ctx, PinMapMode mode, int header_number);
+// Grove column: 0 GND, 1 5V, 2 Y, 3 W.
+PinCell grove_cell(const AppContext& ctx, PinMapMode mode, int index);
 
 // Drives the Grove mux (G4): LOW = UART, HIGH = I2C. Returns false with an
 // error when the line cannot be claimed (simulated runs always succeed).

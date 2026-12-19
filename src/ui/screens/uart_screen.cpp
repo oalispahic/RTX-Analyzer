@@ -18,12 +18,41 @@
 namespace ui {
 namespace {
 
+enum class Kind {
+    Rx,
+    Tx,
+    Sys,
+};
+
 struct LogEntry {
     uint64_t at_ms;
-    bool rx;
+    Kind kind;
     std::vector<uint8_t> data;
-    bool info{false};
 };
+
+// One wrapped display line of the terminal.
+struct Line {
+    std::string text;
+    uint32_t color;
+    uint32_t bar;
+    uint32_t bg;
+    std::string stamp;  // first line of an entry only
+};
+
+enum class View {
+    Setup,
+    Compact,
+    Console,
+};
+
+// Ctrl+letter arrives as 1..26; some of those collide with LVGL key codes,
+// so the terminal only uses free ones.
+constexpr uint32_t kCtrlA = 1;   // text size
+constexpr uint32_t kCtrlD = 4;   // timestamps
+constexpr uint32_t kCtrlE = 5;   // line ending
+constexpr uint32_t kCtrlF = 6;   // full screen / compact
+constexpr uint32_t kCtrlL = 12;  // clear
+constexpr uint32_t kCtrlX = 24;  // hex view
 
 class UartScreen final : public Screen {
 public:
@@ -33,31 +62,61 @@ public:
     const char* tab_name() const override { return "UART"; }
 
     // The terminal's TX line takes typed text, so F/X/Z/C stay letters.
-    bool captures_keys() const override { return terminal_; }
+    bool captures_keys() const override { return view_ != View::Setup; }
+
+    Chrome chrome() const override {
+        switch (view_) {
+            case View::Setup: return Chrome::Standard;
+            case View::Compact: return Chrome::Bare;
+            case View::Console: return Chrome::None;
+        }
+        return Chrome::Standard;
+    }
+
+    std::string title() const override { return "UART setup"; }
+    std::string subtitle() const override {
+        const auto& c = ctx_.settings.uart;
+        if (c.port == hw::SerialPort::Soft) {
+            return "soft " + hw::gpio_name(c.tx_gpio) + " · " + hw::gpio_name(c.rx_gpio);
+        }
+        return c.device;
+    }
+    uint32_t pad_color(int number) const override {
+        const auto& c = ctx_.settings.uart;
+        const auto& t = theme();
+        if (c.port == hw::SerialPort::Header) {
+            if (number == 12 || number == 14) return t.accent;
+            if (number == 4) return t.link;
+        }
+        if (c.port == hw::SerialPort::Soft) {
+            const int g = hw::ext_header()[static_cast<size_t>(number - 1)].gpio;
+            if (g == c.tx_gpio || g == c.rx_gpio) return t.accent;
+        }
+        return usage_color(number);
+    }
+    PinMapMode pin_map_mode() const override { return PinMapMode::Uart; }
 
     void build(lv_obj_t* root) override {
-        if (terminal_) {
-            build_terminal(root);
-        } else {
-            build_setup(root);
+        switch (view_) {
+            case View::Setup: build_setup(root); break;
+            case View::Compact: build_compact(root); break;
+            case View::Console: build_console(root); break;
         }
     }
 
     std::vector<Hint> hints() const override {
-        if (terminal_) {
-            return {{LV_SYMBOL_NEW_LINE, "send", true},
-                    {LV_SYMBOL_UP LV_SYMBOL_DOWN, "scroll"},
-                    {"/", "cmds"},
-                    {"Esc", "setup"}};
+        if (view_ == View::Compact) {
+            if (scroll_back_ > 0) {
+                return {{"↵", "Live", true}, {"↑↓", "Scroll"}, {"‹ ›", "Page"}, {"^F", "Full"}, {"Esc", "Close"}};
+            }
+            return {{"↵", "Send", true}, {"↑↓", "Scroll"}, {"^F", "Full"}, {"^D", "Time"}, {"^X", "Hex"},
+                    {"Esc", "Close"}};
         }
-        return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                {"O", "open", true},
-                {"Esc", "home"}};
+        return {{"↑↓", "Row"}, {"‹ ›", "Change"}, {"↵", "Open", true}, {"Esc", "Home"}};
     }
 
     bool on_key(const Key& key) override {
-        return terminal_ ? terminal_key(key) : setup_key(key);
+        return view_ == View::Setup ? setup_key(key) : terminal_key(key);
     }
 
     void on_tick() override {
@@ -79,7 +138,7 @@ public:
                     flush_pending();
                 }
             }
-            if (pending_.size() >= 48) {
+            if (pending_.size() >= 64) {
                 flush_pending();
             }
         }
@@ -90,7 +149,10 @@ public:
         if (!pending_.empty() && now - last_rx_ > 80) {
             flush_pending();
         }
-        if (got_any || dirty_log_) {
+        // Activity lamps go dark after a moment.
+        const bool lamps = now - last_rx_ < 250 || now - last_tx_ < 250;
+        if (got_any || dirty_log_ || lamps != lamps_lit_) {
+            lamps_lit_ = lamps;
             dirty_log_ = false;
             invalidate();
         }
@@ -104,7 +166,7 @@ private:
         std::vector<Field> list;
 
         Field port{"Port"};
-        port.options = {"EXT", "GROVE", "USB", "SOFT"};
+        port.options = {"Header", "Grove", "USB", "Soft"};
         port.selected = static_cast<int>(c.port);
         port.change = [this, &c](int d) {
             c.port = static_cast<hw::SerialPort>((static_cast<int>(c.port) + d + 4) % 4);
@@ -158,7 +220,7 @@ private:
         }
 
         Field baud{"Baud", std::to_string(c.baud)};
-        baud.note = c.port == hw::SerialPort::Soft ? "max " + std::to_string(hw::soft_uart_max_baud()) : "";
+        baud.note = c.port == hw::SerialPort::Soft ? "max " + std::to_string(hw::soft_uart_max_baud()) : "E to type";
         baud.change = [this, &c](int d) {
             c.baud = cycle_preset(hw::standard_bauds(), c.baud, d);
             save_soon();
@@ -177,7 +239,7 @@ private:
         };
         list.push_back(baud);
 
-        Field bits{"Data"};
+        Field bits{"Data bits"};
         bits.options = {"5", "6", "7", "8"};
         bits.selected = c.data_bits - 5;
         bits.change = [this, &c](int d) {
@@ -187,7 +249,7 @@ private:
         list.push_back(bits);
 
         Field parity{"Parity"};
-        parity.options = {"NONE", "EVEN", "ODD"};
+        parity.options = {"None", "Even", "Odd"};
         parity.selected = static_cast<int>(c.parity);
         parity.change = [this, &c](int d) {
             c.parity = static_cast<hw::Parity>((static_cast<int>(c.parity) + d + 3) % 3);
@@ -195,7 +257,7 @@ private:
         };
         list.push_back(parity);
 
-        Field stop{"Stop"};
+        Field stop{"Stop bits"};
         stop.options = {"1", "2"};
         stop.selected = c.stop_bits - 1;
         stop.change = [this, &c](int) {
@@ -205,7 +267,7 @@ private:
         list.push_back(stop);
 
         Field flow{"Flow"};
-        flow.options = {"NONE", "RTS/CTS", "XON"};
+        flow.options = {"None", "RTS/CTS", "XON"};
         flow.selected = static_cast<int>(c.flow);
         flow.enabled = c.port != hw::SerialPort::Soft;
         flow.change = [this, &c](int d) {
@@ -224,7 +286,7 @@ private:
         list.push_back(eol);
 
         Field view{"View"};
-        view.options = {"ASCII", "HEX"};
+        view.options = {"ASCII", "Hex"};
         view.selected = o.hex_view ? 1 : 0;
         view.change = [this, &o](int) {
             o.hex_view = !o.hex_view;
@@ -233,7 +295,7 @@ private:
         list.push_back(view);
 
         Field send{"Send as"};
-        send.options = {"TEXT", "HEX"};
+        send.options = {"Text", "Hex"};
         send.selected = o.hex_send ? 1 : 0;
         send.change = [this, &o](int) {
             o.hex_send = !o.hex_send;
@@ -242,7 +304,7 @@ private:
         list.push_back(send);
 
         Field echo{"Echo TX"};
-        echo.options = {"ON", "OFF"};
+        echo.options = {"On", "Off"};
         echo.selected = o.echo ? 0 : 1;
         echo.change = [this, &o](int) {
             o.echo = !o.echo;
@@ -250,63 +312,36 @@ private:
         };
         list.push_back(echo);
 
-        Field open{"", "Open terminal " LV_SYMBOL_RIGHT};
-        open.activate = [this] { open_terminal(); };
-        list.push_back(open);
         return list;
     }
 
     void build_setup(lv_obj_t* root) {
         const auto& t = theme();
         const auto& c = ctx_.settings.uart;
-        const bool side = c.port == hw::SerialPort::Grove;
-        const bool usb = c.port == hw::SerialPort::Usb;
-        const int tx = c.port == hw::SerialPort::Soft ? c.tx_gpio : hw::kUartTxGpio;
-        const int rx = c.port == hw::SerialPort::Soft ? c.rx_gpio : hw::kUartRxGpio;
-
-        if (side || usb) {
-            text(root, 0, 23, side ? "EXT 14P header not used" : "USB serial - no header pins used", t.muted,
-                 t.small, kScreenW, LV_TEXT_ALIGN_CENTER);
-        } else {
-            draw_pin_strip(root, [&](int number) {
-                const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];
-                if (pin.gpio == tx || pin.gpio == rx) {
-                    return highlight_style();
-                }
-                if (number == 4) {
-                    return PinStyle{t.in, 0x000000};
-                }
-                return usage_style(number);
-            });
-            text(root, 289, 22, LV_SYMBOL_UP " in", t.accent, t.small);
-        }
-        draw_grove(root, ctx_.settings.grove_left, grove_cells(side ? "uart" : "", side));
-
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        constexpr int kVisible = 6;
+        constexpr int kVisible = 3;
         scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
-        const int fx = ctx_.settings.grove_left ? 22 : 6;
-        draw_form(root, fx, 42, 292, 56, kVisible, list, focus_, scroll_, 15);
+        draw_form(root, 8, kContentY + 1, 302, 72, kVisible, list, focus_, scroll_, 25);
 
+        // Wiring and the Open button stay put below the form.
         std::string wiring;
         switch (c.port) {
-            case hw::SerialPort::Header:
-                wiring = "TX pin 12 (G14)  RX pin 14 (G15)  GND pin 4";
-                break;
-            case hw::SerialPort::Grove:
-                wiring = "TX yellow  RX white  GND black  (G4 LOW)";
-                break;
-            case hw::SerialPort::Usb:
-                wiring = "USB-serial adapter or USB gadget (ttyGS0)";
-                break;
+            case hw::SerialPort::Header: wiring = "TX → 12 · RX ← 14 · GND 4"; break;
+            case hw::SerialPort::Grove: wiring = "TX yellow · RX white · GND"; break;
+            case hw::SerialPort::Usb: wiring = "USB serial adapter"; break;
             case hw::SerialPort::Soft:
-                wiring = "TX " + hw::gpio_with_pin(c.tx_gpio) + "  RX " + hw::gpio_with_pin(c.rx_gpio);
+                wiring = "TX → " + hw::gpio_name(c.tx_gpio) + " · RX ← " + hw::gpio_name(c.rx_gpio);
                 break;
         }
-        text(root, fx, 134, "Wire: " + wiring, t.dim, t.small, 292);
-        text(root, fx, 144, status_.empty() ? "3V3 logic only - never 5 V on RX" : status_,
-             status_.empty() ? t.muted : t.warn, t.small, 292);
+        const int y = kContentY + 77;
+        const int bw = text_width("Open", t.strong) + 26;
+        if (!status_.empty()) {
+            text_dots(root, 8, y + (24 - line_height(t.font)) / 2, status_, t.error, t.font, 300 - bw);
+        } else {
+            text_dots(root, 8, y + (24 - line_height(t.value)) / 2, wiring, t.text, t.value, 300 - bw);
+        }
+        button(root, kScreenW - 8 - bw, y, bw, 24, "Open", ButtonKind::Primary);
     }
 
     bool setup_key(const Key& key) {
@@ -329,7 +364,7 @@ private:
             }
             case kKeyEnter: {
                 auto& f = list[static_cast<size_t>(focus_)];
-                if (f.activate) {
+                if (f.activate && !f.change) {
                     f.activate();
                 } else {
                     open_terminal();
@@ -338,6 +373,10 @@ private:
             }
             default:
                 break;
+        }
+        if (key.is('e') && list[static_cast<size_t>(focus_)].activate) {
+            list[static_cast<size_t>(focus_)].activate();  // type a custom value
+            return true;
         }
         if (key.is('o')) {
             open_terminal();
@@ -371,12 +410,14 @@ private:
             release_grove_mux();
             return;
         }
-        terminal_ = true;
+        status_.clear();
+        view_ = View::Compact;
         log_.clear();
         rx_bytes_ = tx_bytes_ = 0;
         scroll_back_ = 0;
+        last_total_ = 0;
         opened_at_ = hw::now_ms();
-        add_info("open " + link_->describe() + " " + std::to_string(c.baud) + " " + hw::serial_format(c));
+        add_info("port open · " + link_->describe() + " · " + std::to_string(c.baud) + " " + hw::serial_format(c));
         toast("UART open", Tone::Good);
     }
 
@@ -390,13 +431,12 @@ private:
     }
 
     void add_info(const std::string& message) {
-        LogEntry entry{hw::now_ms(), false, std::vector<uint8_t>(message.begin(), message.end()), true};
-        push(entry);
+        push({hw::now_ms(), Kind::Sys, std::vector<uint8_t>(message.begin(), message.end())});
     }
 
     void push(const LogEntry& entry) {
         log_.push_back(entry);
-        while (log_.size() > 400) {
+        while (log_.size() > kMaxEntries) {
             log_.pop_front();
         }
         dirty_log_ = true;
@@ -406,23 +446,25 @@ private:
         if (pending_.empty()) {
             return;
         }
-        push({hw::now_ms(), true, pending_, false});
+        push({hw::now_ms(), Kind::Rx, pending_});
         pending_.clear();
     }
 
     std::string render_entry(const LogEntry& e) const {
-        if (e.info) {
-            return std::string(e.data.begin(), e.data.end());
+        if (e.kind == Kind::Sys) {
+            return "# " + std::string(e.data.begin(), e.data.end());
         }
+        std::string out = e.kind == Kind::Tx ? "› " : "";
         if (ctx_.settings.uart_options.hex_view) {
-            return hex_bytes(e.data, 40);
+            return out + hex_bytes(e.data, 4096);
         }
-        std::string out;
         for (uint8_t b : e.data) {
             if (b == '\r' || b == '\n') {
                 continue;
             }
-            if (b >= 32 && b < 127) {
+            if (b == '\t') {
+                out += "  ";
+            } else if (b >= 32 && b < 127) {
                 out += static_cast<char>(b);
             } else {
                 out += "\\x" + hex_byte(b);
@@ -431,67 +473,258 @@ private:
         return out;
     }
 
-    void build_terminal(lv_obj_t* root) {
+    static bool contains(const std::string& text, const char* word) { return text.find(word) != std::string::npos; }
+
+    // Wraps every log entry into display lines `cols` characters wide.
+    std::vector<Line> wrap(int cols, bool stamps) const {
+        const auto& t = theme();
+        std::vector<Line> lines;
+        cols = std::max(cols, 8);
+        for (const auto& e : log_) {
+            const std::string body = render_entry(e);
+            uint32_t color = t.text;
+            uint32_t bar = t.link;
+            uint32_t bg = kNone;
+            if (e.kind == Kind::Tx) {
+                color = t.accent;
+                bar = t.accent;
+            } else if (e.kind == Kind::Sys) {
+                color = t.dim;
+                bar = t.pad_pwr_bd;
+            } else if (contains(body, "ERR") || contains(body, "FAIL") || contains(body, "panic")) {
+                color = t.error;
+                bar = t.error;
+                bg = 0x2A1A2A;
+            } else if (contains(body, "WARN")) {
+                color = t.warn;
+                bar = t.warn;
+                bg = 0x2A2430;
+            }
+            std::string stamp;
+            if (stamps) {
+                const uint64_t rel = e.at_ms - opened_at_;
+                char buffer[16];
+                std::snprintf(buffer, sizeof(buffer), "%02u:%02u.%u", static_cast<unsigned>(rel / 60000 % 100),
+                              static_cast<unsigned>(rel / 1000 % 60), static_cast<unsigned>(rel / 100 % 10));
+                stamp = buffer;
+            }
+            if (body.empty()) {
+                lines.push_back({"", color, bar, bg, stamp});
+                continue;
+            }
+            for (size_t at = 0; at < body.size(); at += static_cast<size_t>(cols)) {
+                lines.push_back({body.substr(at, static_cast<size_t>(cols)), color, bar, bg, at == 0 ? stamp : ""});
+            }
+        }
+        return lines;
+    }
+
+    // Keeps the view still while new lines arrive and the user reads back.
+    void anchor(int total) {
+        if (scroll_back_ > 0 && last_total_ > 0 && total > last_total_) {
+            scroll_back_ += total - last_total_;
+        }
+        last_total_ = total;
+    }
+
+    const lv_font_t* term_font() const {
+        const auto& t = theme();
+        if (view_ == View::Compact) {
+            return t.term_compact;
+        }
+        return t.term[std::clamp(ctx_.settings.text_size, 0, 2)];
+    }
+
+    // Draws the log into [top, bottom) and returns nothing; shared by both views.
+    void draw_log(lv_obj_t* root, int top, int bottom, int line_h, int right_pad, int extra_bottom_lines) {
+        const auto& t = theme();
+        const lv_font_t* f = term_font();
+        const bool stamps = ctx_.settings.uart_options.timestamps;
+        const int char_w = std::max(1, text_width("0", f));
+        const int stamp_w = stamps ? text_width("00:00.0", t.mono_s) + 6 : 0;
+        const int text_x = 8 + stamp_w;
+        const int cols = (kScreenW - text_x - right_pad) / char_w;
+        const auto lines = wrap(cols, stamps);
+        const int total = static_cast<int>(lines.size());
+        anchor(total);
+        const int rows = (bottom - top) / line_h - extra_bottom_lines;
+        scroll_back_ = std::clamp(scroll_back_, 0, std::max(0, total - rows));
+        const int end = total - scroll_back_;
+        const int first = std::max(0, end - rows);
+        // Bottom aligned, like a real terminal.
+        int y = top + (rows - (end - first)) * line_h;
+        lv_obj_t* clip = box(root, 0, top, kScreenW, bottom - top, kNone);
+        for (int i = first; i < end; ++i) {
+            const auto& l = lines[static_cast<size_t>(i)];
+            const int ly = y - top;
+            if (l.bg != kNone) {
+                box(clip, 0, ly, kScreenW - right_pad + 4, line_h, l.bg);
+            }
+            box(clip, 0, ly, 3, line_h, l.bar);
+            if (!l.stamp.empty()) {
+                text_mid(clip, 8, ly, line_h, l.stamp, t.faint, t.mono_s);
+            }
+            text_mid(clip, text_x, ly, line_h, l.text, l.color, f);
+            y += line_h;
+        }
+        visible_rows_ = rows;
+        total_lines_ = total;
+        scroll_thumb(root, kScreenW - 4, top + 2, rows * line_h - 4, first, rows, total);
+    }
+
+    void build_compact(lv_obj_t* root) {
         const auto& t = theme();
         const auto& c = ctx_.settings.uart;
-        const std::string head = (link_ ? link_->describe() : std::string("closed")) + " " +
-                                 std::to_string(c.baud) + " " + hw::serial_format(c);
-        box(root, 0, 15, kScreenW, 12, t.field);
-        text(root, 4, 15 + (12 - line_height(t.small)) / 2, head, t.text, t.small, 200);
-        const std::string counters = "RX " + std::to_string(rx_bytes_) + "  TX " + std::to_string(tx_bytes_) +
-                                     (ctx_.settings.uart_options.hex_view ? "  HEX" : "  ASCII");
-        text(root, 204, 15 + (12 - line_height(t.small)) / 2, counters, t.dim, t.small, 112, LV_TEXT_ALIGN_RIGHT);
-
-        const lv_font_t* f = t.small;
-        const int lh = std::max(9, line_height(f) - 1);
-        const int top = 29;
-        const int bottom = 138;
-        const int lines = (bottom - top) / lh;
-        const int count = static_cast<int>(log_.size());
-        scroll_back_ = std::clamp(scroll_back_, 0, std::max(0, count - lines));
-        const int start = std::max(0, count - lines - scroll_back_);
-        for (int i = 0; i < lines && start + i < count; ++i) {
-            const auto& e = log_[static_cast<size_t>(start + i)];
-            const int y = top + i * lh;
-            int x = 4;
-            if (ctx_.settings.uart_options.timestamps) {
-                const uint64_t rel = e.at_ms - opened_at_;
-                char stamp[16];
-                std::snprintf(stamp, sizeof(stamp), "%02u:%02u.%u", static_cast<unsigned>(rel / 60000 % 100),
-                              static_cast<unsigned>(rel / 1000 % 60), static_cast<unsigned>(rel / 100 % 10));
-                text(root, x, y, stamp, t.muted, f);
-                x += 40;
-            }
-            const uint32_t color = e.info ? t.muted : (e.rx ? t.text : t.accent);
-            text(root, x, y, e.info ? "#" : (e.rx ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT), e.info ? t.muted : (e.rx ? t.out : t.accent), f);
-            text(root, x + 10, y, render_entry(e), color, f, kScreenW - x - 14);
+        const auto& o = ctx_.settings.uart_options;
+        // Top bar.
+        box(root, 0, 0, kScreenW, 24, t.bar);
+        box(root, 0, 24, kScreenW, 1, t.border);
+        box(root, 4, 3, 18, 18, t.btn, kNone, 4);
+        text_mid(root, 4, 3, 18, "‹", t.text, t.big, 18, LV_TEXT_ALIGN_CENTER);
+        int x = 28;
+        text_mid(root, x, 0, 24, "UART", t.text, t.title);
+        x += text_width("UART", t.title) + 6;
+        std::string pins = "USB";
+        switch (c.port) {
+            case hw::SerialPort::Header: pins = "12·14"; break;
+            case hw::SerialPort::Grove: pins = "GRV"; break;
+            case hw::SerialPort::Soft: pins = std::to_string(c.tx_gpio) + "·" + std::to_string(c.rx_gpio); break;
+            case hw::SerialPort::Usb: break;
         }
+        text_mid(root, x, 0, 24, pins, t.dim, t.mono_s);
+        x += text_width(pins, t.mono_s) + 6;
+        const bool open = link_ && link_->is_open();
+        const std::string state = open ? "open" : "closed";
+        const int pw = text_width(state, t.small) + 16;
+        box(root, x, 5, pw, 15, open ? t.ok_bg : t.warn_bg, kNone, 8);
+        box(root, x + 5, 10, 5, 5, open ? t.out : t.warn, kNone, 3);
+        text_mid(root, x + 12, 5, 15, state, open ? t.out : t.warn, t.small);
+
+        // Baud box at the right, lamps before it.
+        const std::string baud = std::to_string(c.baud);
+        const std::string fmt = hw::serial_format(c);
+        const int bw = text_width(baud, t.mono_l) + text_width(fmt, t.mono_s) + 16;
+        const int bx = kScreenW - 6 - bw;
+        box(root, bx, 3, bw, 18, t.warn_bg, t.accent, 5);
+        text_mid(root, bx + 6, 3, 18, baud, t.accent, t.mono_l);
+        text_mid(root, bx + 10 + text_width(baud, t.mono_l), 4, 18, fmt, t.soft, t.mono_s);
+        const uint64_t now = hw::now_ms();
+        int lx = bx - 6 - text_width("TX", t.small);
+        text_mid(root, lx, 0, 24, "TX", t.dim, t.small);
+        box(root, lx - 9, 9, 6, 6, now - last_tx_ < 250 ? t.accent : t.key_bg, kNone, 3);
+        lx -= 15 + text_width("RX", t.small);
+        text_mid(root, lx, 0, 24, "RX", t.dim, t.small);
+        box(root, lx - 9, 9, 6, 6, now - last_rx_ < 250 ? t.link : t.key_bg, kNone, 3);
+
+        // Log.
+        draw_log(root, 26, 124, 16, 8, 0);
         if (scroll_back_ > 0) {
-            chip(root, 250, top, "-" + std::to_string(scroll_back_) + " lines", t.accent, t.accent_fg, f);
+            live_pill(root, 104);
         }
 
-        box(root, 0, 140, kScreenW, 15, t.field);
-        box(root, 0, 140, kScreenW, 1, t.border);
-        const std::string prompt = ctx_.settings.uart_options.hex_send ? "HEX> " : "TX> ";
-        text(root, 4, 141 + (14 - line_height(t.font)) / 2, prompt, t.accent, t.font);
-        const int px = 4 + text_width(prompt, t.font);
-        std::string shown = input_ + "_";
-        while (text_width(shown, t.font) > kScreenW - px - 56 && shown.size() > 1) {
-            shown.erase(0, 1);
+        // Input box.
+        box(root, 6, 126, 308, 20, t.field, t.border, 6);
+        text_mid(root, 13, 126, 20, "›", t.accent, t.mono);
+        const int hex_w = text_width("HEX", t.mono_s) + 8;
+        const std::string eol = core::line_ending_name(o.eol);
+        const int eol_w = text_width(eol, t.mono_s) + 8;
+        const int chips_x = 314 - 4 - hex_w - 3 - eol_w;
+        chip(root, chips_x, 129, eol, t.key_bg, t.key_fg, t.mono_s, 4, 14);
+        chip(root, chips_x + eol_w + 3, 129, "HEX", o.hex_send ? t.accent : t.key_bg,
+             o.hex_send ? t.accent_fg : t.key_fg, t.mono_s, 4, 14);
+        draw_input(root, 24, 126, 20, chips_x - 6 - 24, t.mono);
+    }
+
+    void build_console(lv_obj_t* root) {
+        const auto& t = theme();
+        const auto& c = ctx_.settings.uart;
+        const auto& o = ctx_.settings.uart_options;
+        box(root, 0, 0, kScreenW, 15, t.bar);
+        box(root, 0, 15, kScreenW, 1, t.border);
+        box(root, 2, 1, 13, 13, t.btn, kNone, 3);
+        text_mid(root, 2, 1, 13, "‹", t.text, t.value, 13, LV_TEXT_ALIGN_CENTER);
+        const bool open = link_ && link_->is_open();
+        box(root, 19, 5, 6, 6, open ? t.out : t.warn, kNone, 3);
+        std::string dev = link_ ? link_->describe() : c.device;
+        if (dev.rfind("/dev/", 0) == 0) {
+            dev = dev.substr(5);
         }
-        text(root, px, 141 + (14 - line_height(t.font)) / 2, shown, t.text, t.font);
-        text(root, 268, 141 + (14 - line_height(t.small)) / 2,
-             std::string("[") + core::line_ending_name(ctx_.settings.uart_options.eol) + "]", t.muted, t.small);
+        if (dev.size() > 9) {
+            dev = dev.substr(0, 9);
+        }
+        text_mid(root, 28, 0, 15, dev, t.text, t.mono_s);
+        int x = 28 + text_width(dev, t.mono_s) + 5;
+        const bool paused = scroll_back_ > 0;
+        x += chip(root, x, 2, paused ? "PAUSED" : "LIVE", paused ? t.accent : t.out, t.bg, t.mono_s, 3, 12) + 5;
+        text_mid(root, x, 0, 15, std::to_string(total_lines_), t.faint, t.mono_s);
+
+        // Right side: T  Aa M  ▭  115200 8N1
+        const std::string baud = std::to_string(c.baud);
+        const std::string fmt = hw::serial_format(c);
+        int rx = kScreenW - 4 - text_width(fmt, t.mono_s);
+        text_mid(root, rx, 0, 15, fmt, t.soft, t.mono_s);
+        rx -= 4 + text_width(baud, t.mono);
+        text_mid(root, rx, 0, 15, baud, t.accent, t.mono);
+        static const char* sizes[] = {"Aa S", "Aa M", "Aa L"};
+        const std::string sz = sizes[std::clamp(ctx_.settings.text_size, 0, 2)];
+        rx -= 5 + text_width("^F", t.mono_s) + 6;
+        chip(root, rx, 2, "^F", t.key_bg, t.key_fg, t.mono_s, 3, 12);
+        rx -= 4 + text_width(sz, t.mono_s) + 6;
+        chip(root, rx, 2, sz, t.key_bg, t.key_fg, t.mono_s, 3, 12);
+        rx -= 4 + text_width("T", t.mono_s) + 6;
+        chip(root, rx, 2, "T", o.timestamps ? t.accent : t.key_bg, o.timestamps ? t.accent_fg : t.key_fg, t.mono_s, 3,
+             12);
+
+        // Log, then the input line at the bottom of the flow.
+        const lv_font_t* f = term_font();
+        const int lh = line_height(f) + 1;
+        draw_log(root, 17, kScreenH - 1, lh, 7, 1);
+        const int input_y = 17 + visible_rows_ * lh;
+        text_mid(root, 8, input_y, lh, "›", t.accent, f);
+        draw_input(root, 8 + text_width("› ", f), input_y, lh, kScreenW - 30, f);
+        if (paused) {
+            live_pill(root, kScreenH - 22);
+        }
+    }
+
+    void live_pill(lv_obj_t* root, int y) {
+        const auto& t = theme();
+        const std::string label = "↓ live  +" + std::to_string(scroll_back_);
+        const int w = text_width(label, t.small) + 14;
+        box(root, kScreenW - 10 - w, y, w, 16, t.accent, kNone, 8);
+        text_mid(root, kScreenW - 10 - w, y, 16, label, t.accent_fg, t.small, w, LV_TEXT_ALIGN_CENTER);
+    }
+
+    // Single-line input, scrolled so the cursor stays visible.
+    void draw_input(lv_obj_t* root, int x, int y, int h, int width, const lv_font_t* f) {
+        const auto& t = theme();
+        const int w = text_width(input_, f);
+        lv_obj_t* clip = box(root, x, y, width, h, kNone);
+        const int room = width - 9;
+        const int shift = w > room ? room - w : 0;
+        text_mid(clip, shift, 0, h, input_, view_ == View::Compact ? t.text : t.accent, f);
+        const int ch = std::min(h - 4, line_height(f));
+        box(clip, shift + w + 1, (h - ch) / 2, 7, ch, t.text);
     }
 
     bool terminal_key(const Key& key) {
+        auto& o = ctx_.settings.uart_options;
+        const int page = std::max(1, visible_rows_ - 1);
         switch (key.code) {
             case kKeyEsc:
-                close_link();
-                terminal_ = false;
+                if (view_ == View::Console) {
+                    view_ = View::Compact;
+                } else {
+                    close_link();
+                    view_ = View::Setup;
+                }
                 return true;
             case kKeyEnter:
-                send_input();
+                if (input_.empty() && scroll_back_ > 0) {
+                    scroll_back_ = 0;  // jump back to live
+                } else {
+                    send_input();
+                }
                 return true;
             case kKeyBackspace:
             case kKeyDelete:
@@ -500,16 +733,48 @@ private:
                 }
                 return true;
             case kKeyUp:
-                ++scroll_back_;
+                scroll_back_ = std::min(scroll_back_ + 1, std::max(0, total_lines_ - visible_rows_));
                 return true;
             case kKeyDown:
                 scroll_back_ = std::max(0, scroll_back_ - 1);
                 return true;
+            case kKeyLeft:
+            case kKeyBackTab:
+                scroll_back_ = std::min(scroll_back_ + page, std::max(0, total_lines_ - visible_rows_));
+                return true;
+            case kKeyRight:
+            case kKeyTab:
+                scroll_back_ = std::max(0, scroll_back_ - page);
+                return true;
             case kKeyHome:
-                scroll_back_ = 1 << 20;
+                scroll_back_ = std::max(0, total_lines_ - visible_rows_);
                 return true;
             case kKeyEnd:
                 scroll_back_ = 0;
+                return true;
+            case kCtrlF:
+                view_ = view_ == View::Console ? View::Compact : View::Console;
+                return true;
+            case kCtrlD:
+                o.timestamps = !o.timestamps;
+                ctx_.save();
+                return true;
+            case kCtrlX:
+                o.hex_view = !o.hex_view;
+                ctx_.save();
+                return true;
+            case kCtrlA:
+                ctx_.settings.text_size = (ctx_.settings.text_size + 1) % 3;
+                ctx_.save();
+                return true;
+            case kCtrlE:
+                o.eol = static_cast<core::LineEnding>((static_cast<int>(o.eol) + 1) % 4);
+                ctx_.save();
+                return true;
+            case kCtrlL:
+                log_.clear();
+                scroll_back_ = 0;
+                last_total_ = 0;
                 return true;
             default:
                 break;
@@ -554,9 +819,10 @@ private:
             return;
         }
         tx_bytes_ += data.size();
+        last_tx_ = hw::now_ms();
         if (o.echo) {
             flush_pending();
-            push({hw::now_ms(), false, data, false});
+            push({hw::now_ms(), Kind::Tx, data});
         }
         input_.clear();
         scroll_back_ = 0;
@@ -570,10 +836,13 @@ private:
             o.hex_view = false;
         } else if (line == "/clear" || line == "/clr") {
             log_.clear();
+            last_total_ = 0;
         } else if (line == "/time") {
             o.timestamps = !o.timestamps;
         } else if (line == "/echo") {
             o.echo = !o.echo;
+        } else if (line == "/full") {
+            view_ = view_ == View::Console ? View::Compact : View::Console;
         } else if (line == "/send hex" || line == "/hexsend") {
             o.hex_send = !o.hex_send;
         } else if (line.rfind("/eol", 0) == 0) {
@@ -586,17 +855,22 @@ private:
             const uint32_t baud = parse_number(line.substr(6), 0);
             if (baud >= 50) {
                 ctx_.settings.uart.baud = baud;
+                const View keep = view_;
                 open_terminal();
+                view_ = keep;
             }
         } else {
-            add_info("cmds: /hex /ascii /clear /time /echo /hexsend /eol cr|lf|crlf|none /baud N");
+            add_info("keys: ↑↓ line  ‹ › page  ^F full  ^D time  ^X hex  ^A size  ^E eol  ^L clear");
+            add_info("cmds: /hex /ascii /clear /time /echo /full /hexsend /eol cr|lf|crlf|none /baud N");
             return;
         }
         ctx_.save();
         add_info("ok " + line);
     }
 
-    bool terminal_{false};
+    static constexpr size_t kMaxEntries = 2000;
+
+    View view_{View::Setup};
     int focus_{0};
     int scroll_{0};
     std::string status_;
@@ -604,6 +878,11 @@ private:
     std::deque<LogEntry> log_;
     std::vector<uint8_t> pending_;
     uint64_t last_rx_{0};
+    uint64_t last_tx_{0};
+    bool lamps_lit_{false};
+    int last_total_{0};
+    int visible_rows_{6};
+    int total_lines_{0};
     uint64_t opened_at_{0};
     size_t rx_bytes_{0};
     size_t tx_bytes_{0};

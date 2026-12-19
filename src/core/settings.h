@@ -19,7 +19,8 @@
 namespace core {
 
 enum class ThemeId {
-    Turbo,     // DOS blue (default)
+    Turbo,     // DOS blue
+    Modern,    // navy, Inter + JetBrains Mono (default)
     Phosphor,  // CRT green
 };
 
@@ -41,7 +42,8 @@ struct UartOptions {
 };
 
 struct Settings {
-    ThemeId theme{ThemeId::Turbo};
+    ThemeId theme{ThemeId::Modern};
+    int text_size{1};            // terminal text: 0 S, 1 M, 2 L
     bool grove_left{false};
     bool drive_grove_mux{true};  // set G4 for the Grove port (LOW = UART, HIGH = I2C)
     bool simulate{false};        // force simulated hardware

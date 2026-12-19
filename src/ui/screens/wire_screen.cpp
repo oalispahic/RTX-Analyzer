@@ -46,7 +46,7 @@ bool alt_function_pin(int gpio) {
 
 std::string pin_label(int gpio) {
     const auto* pin = hw::header_pin_for_gpio(gpio);
-    return pin ? "pin " + std::to_string(pin->number) + " (" + hw::gpio_name(gpio) + ")" : hw::gpio_name(gpio);
+    return pin ? "pin " + std::to_string(pin->number) : hw::gpio_name(gpio);
 }
 
 void settle() {
@@ -66,40 +66,54 @@ public:
         found_.clear();
     }
 
+    std::string title() const override { return "Wire test"; }
+    std::string subtitle() const override {
+        switch (ctx_.settings.wire_mode) {
+            case 0: return uart_device() + (ctx_.simulate ? " (sim)" : "");
+            case 1: return hw::gpio_name(ctx_.settings.wire_a) + " ↔ " + hw::gpio_name(ctx_.settings.wire_b);
+            default: return "find a wire on pins 1 3 5 13";
+        }
+    }
+    uint32_t pad_color(int number) const override {
+        const auto targets = target_pins();
+        const int g = hw::ext_header()[static_cast<size_t>(number - 1)].gpio;
+        if (g >= 0 && std::find(targets.begin(), targets.end(), g) != targets.end()) {
+            return verdict_ == Verdict::Pass ? theme().out : theme().accent;
+        }
+        return usage_color(number);
+    }
+    PinMapMode pin_map_mode() const override {
+        return ctx_.settings.wire_mode == 0 ? PinMapMode::Uart : PinMapMode::Gpio;
+    }
+
     void build(lv_obj_t* root) override {
         const auto& t = theme();
-        const auto targets = target_pins();
-        draw_pin_strip(root, [&](int number) {
-            const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];
-            if (std::find(targets.begin(), targets.end(), pin.gpio) != targets.end() && pin.gpio >= 0) {
-                if (verdict_ == Verdict::Pass) {
-                    return PinStyle{t.out, 0x000000};
-                }
-                return highlight_style();
-            }
-            return usage_style(number);
-        });
-
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        draw_form(root, 8, 44, 166, 46, 4, list, focus_, 0, 16);
+        const int top = kContentY + 1;
 
-        // Where to plug the wire.
-        text(root, 8, 112, "Plug the wire:", t.dim, t.small, 166);
-        text(root, 8, 124, plug_text(), t.accent, t.small, 166);
+        // Left: mode, its settings and where to plug the wire.
+        segments(root, 8, top, list[0].options, list[0].selected, focus_ == 0, 22, nullptr, 5);
+        if (focus_ == 0) {
+            box(root, 2, top + 3, 3, 16, t.accent, kNone, 2);
+        }
+        std::vector<Field> rest(list.begin() + 1, list.end());
+        draw_form(root, 8, top + 26, 140, 50, 2, rest, focus_ - 1, 0, 25);
+        text(root, 8, top + 74, "Plug a wire between", t.dim, t.font, 142);
+        text_dots(root, 8, top + 87, plug_text(), t.accent, t.value, 144);
 
-        // Result panel.
-        const int px = 180;
-        const int pw = 134;
+        // Right: verdict panel.
+        const int px = 158;
+        const int pw = 154;
         const uint32_t frame = verdict_ == Verdict::Pass  ? t.out
-                               : verdict_ == Verdict::Bad ? t.warn
+                               : verdict_ == Verdict::Bad ? t.error
                                                           : t.border;
-        box(root, px, 44, pw, 92, t.code_bg, frame, 4);
-        const int cx = px + 26;
-        const int cy = 66;
+        box(root, px, top, pw, 100, t.field, frame, 8, 2);
+        const int cx = px + 22;
+        const int cy = top + 22;
         switch (verdict_) {
             case Verdict::Pass: draw_check(root, cx, cy, t.out); break;
-            case Verdict::Bad: draw_cross(root, cx, cy, t.warn); break;
+            case Verdict::Bad: draw_cross(root, cx, cy, t.error); break;
             case Verdict::Waiting: draw_wait(root, cx, cy, t.accent); break;
             case Verdict::Idle: draw_wait(root, cx, cy, t.muted); break;
         }
@@ -108,30 +122,27 @@ public:
                             : verdict_ == Verdict::Waiting ? "LISTENING"
                                                            : "READY";
         const uint32_t title_color = verdict_ == Verdict::Pass  ? t.out
-                                     : verdict_ == Verdict::Bad ? t.warn
+                                     : verdict_ == Verdict::Bad ? t.error
                                                                 : t.text;
-        text(root, px + 52, 52, title, title_color, t.big, pw - 56);
-        text(root, px + 52, 72, running_ ? "testing" : "Space to test", t.dim, t.small, pw - 56);
-        text(root, px + 6, 94, detail_, t.text, t.small, pw - 12);
+        const int tw = pw - 46;
+        const lv_font_t* tf = text_width(title, t.big) <= tw ? t.big : t.strong;
+        text(root, px + 42, top + 8, title, title_color, tf, tw);
+        text(root, px + 42, top + 30, running_ ? "testing" : "Spc to test", t.dim, t.font, tw);
+        text_dots(root, px + 10, top + 52, detail_.empty() ? note_text() : detail_, detail_.empty() && warn_note_ ? t.warn : t.text,
+                  t.small, pw - 18);
         char counts[64];
-        std::snprintf(counts, sizeof(counts), "pass %d  fail %d", passes_, fails_);
-        text(root, px + 6, 120, counts, t.muted, t.small, pw - 12);
-
-        std::string note = note_text();
-        text(root, 8, 141, note, warn_note_ ? t.warn : t.muted, t.small, 306);
+        std::snprintf(counts, sizeof(counts), "pass %d · fail %d", passes_, fails_);
+        text(root, px + 10, top + 74, counts, t.text, t.value, pw - 18);
     }
 
     std::vector<Hint> hints() const override {
-        return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                {"Spc", running_ ? "stop" : "test", true},
-                {"Esc", "home"}};
+        return {{"↑↓", "Row"}, {"‹ ›", "Change"}, {"Spc", running_ ? "Stop" : "Test", true}, {"Esc", "Home"}};
     }
 
     bool on_key(const Key& key) override {
         auto list = fields();
         const int count = static_cast<int>(list.size());
-        if (key.code == ' ' || (key.code == kKeyEnter && !list[static_cast<size_t>(focus_)].activate)) {
+        if (key.code == ' ' || key.code == kKeyEnter) {
             running_ ? stop() : start();
             invalidate();
             return true;
@@ -149,10 +160,6 @@ public:
                 if (f.change && f.enabled) {
                     f.change(key.code == kKeyRight ? 1 : -1);
                 }
-                return true;
-            }
-            case kKeyEnter: {
-                list[static_cast<size_t>(focus_)].activate();
                 return true;
             }
             default:
@@ -218,23 +225,17 @@ private:
             dev.enabled = false;
             list.push_back(dev);
         } else if (s.wire_mode == 1) {
-            Field a{"Pin A", hw::gpio_with_pin(s.wire_a)};
+            Field a{"A", hw::gpio_name(s.wire_a)};
             a.change = [this, &s](int dir) { pick(s.wire_a, s.wire_b, dir); };
             list.push_back(a);
-            Field b{"Pin B", hw::gpio_with_pin(s.wire_b)};
+            Field b{"B", hw::gpio_name(s.wire_b)};
             b.change = [this, &s](int dir) { pick(s.wire_b, s.wire_a, dir); };
             list.push_back(b);
         } else {
-            Field scan{"Scans", "pins 1 3 5 13"};
+            Field scan{"Scans", "1 3 5 13"};
             scan.enabled = false;
             list.push_back(scan);
         }
-        Field run{"Test", running_ ? "[ stop ]" : "[ start ]"};
-        run.activate = [this] {
-            running_ ? stop() : start();
-            invalidate();
-        };
-        list.push_back(run);
         return list;
     }
 
@@ -261,12 +262,12 @@ private:
     std::string plug_text() const {
         const auto& s = ctx_.settings;
         if (s.wire_mode == 0) {
-            return "pin 12 (TX)  to  pin 14 (RX)";
+            return "pin 12 TX → pin 14 RX";
         }
         if (s.wire_mode == 1) {
-            return pin_label(s.wire_a) + "  to  " + pin_label(s.wire_b);
+            return pin_label(s.wire_a) + " ↔ " + pin_label(s.wire_b);
         }
-        return "between any two of pins 1 3 5 13";
+        return "any two of pins 1 3 5 13";
     }
 
     std::string note_text() {
@@ -538,34 +539,31 @@ private:
     // ---- drawing ---------------------------------------------------------------
 
     static void draw_check(lv_obj_t* root, int cx, int cy, uint32_t color) {
-        auto* ring = box(root, cx - 20, cy - 20, 40, 40, kNone, color, 20);
-        lv_obj_set_style_border_width(ring, 3, 0);
+        box(root, cx - 13, cy - 13, 26, 26, kNone, color, 13, 2);
         polyline(root,
-                 {{static_cast<lv_value_precise_t>(cx - 10), static_cast<lv_value_precise_t>(cy + 1)},
-                  {static_cast<lv_value_precise_t>(cx - 3), static_cast<lv_value_precise_t>(cy + 8)},
-                  {static_cast<lv_value_precise_t>(cx + 11), static_cast<lv_value_precise_t>(cy - 8)}},
-                 color, 5);
+                 {{static_cast<lv_value_precise_t>(cx - 6), static_cast<lv_value_precise_t>(cy + 1)},
+                  {static_cast<lv_value_precise_t>(cx - 2), static_cast<lv_value_precise_t>(cy + 5)},
+                  {static_cast<lv_value_precise_t>(cx + 7), static_cast<lv_value_precise_t>(cy - 5)}},
+                 color, 3);
     }
 
     static void draw_cross(lv_obj_t* root, int cx, int cy, uint32_t color) {
-        auto* ring = box(root, cx - 20, cy - 20, 40, 40, kNone, color, 20);
-        lv_obj_set_style_border_width(ring, 3, 0);
+        box(root, cx - 13, cy - 13, 26, 26, kNone, color, 13, 2);
         polyline(root,
-                 {{static_cast<lv_value_precise_t>(cx - 8), static_cast<lv_value_precise_t>(cy - 8)},
-                  {static_cast<lv_value_precise_t>(cx + 8), static_cast<lv_value_precise_t>(cy + 8)}},
-                 color, 4);
+                 {{static_cast<lv_value_precise_t>(cx - 5), static_cast<lv_value_precise_t>(cy - 5)},
+                  {static_cast<lv_value_precise_t>(cx + 5), static_cast<lv_value_precise_t>(cy + 5)}},
+                 color, 3);
         polyline(root,
-                 {{static_cast<lv_value_precise_t>(cx + 8), static_cast<lv_value_precise_t>(cy - 8)},
-                  {static_cast<lv_value_precise_t>(cx - 8), static_cast<lv_value_precise_t>(cy + 8)}},
-                 color, 4);
+                 {{static_cast<lv_value_precise_t>(cx + 5), static_cast<lv_value_precise_t>(cy - 5)},
+                  {static_cast<lv_value_precise_t>(cx - 5), static_cast<lv_value_precise_t>(cy + 5)}},
+                 color, 3);
     }
 
     void draw_wait(lv_obj_t* root, int cx, int cy, uint32_t color) const {
-        auto* ring = box(root, cx - 20, cy - 20, 40, 40, kNone, color, 20);
-        lv_obj_set_style_border_width(ring, 2, 0);
+        box(root, cx - 13, cy - 13, 26, 26, kNone, color, 13, 2);
         const int lit = running_ ? (ticks_ / 8) % 3 : -1;
         for (int i = 0; i < 3; ++i) {
-            box(root, cx - 11 + i * 9, cy - 2, 5, 5, i == lit ? color : theme().muted, kNone, 2);
+            box(root, cx - 8 + i * 6, cy - 2, 4, 4, i == lit ? color : theme().muted, kNone, 2);
         }
     }
 
