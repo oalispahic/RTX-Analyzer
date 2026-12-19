@@ -428,9 +428,9 @@ void draw_header(lv_obj_t* parent,
     const int map_x = kScreenW - 8 - 54;
     draw_pad_map(parent, map_x, y + 1, pad);
     int right = map_x - 6;
-    const int tab_w = text_width("TAB", t.tab) + 8;
+    const int tab_w = text_width("DEL", t.tab) + 8;
     right -= tab_w;
-    chip(parent, right, y + 3, "TAB", t.key_bg, t.key_fg, t.tab, 4, 14);
+    chip(parent, right, y + 3, "DEL", t.key_bg, t.key_fg, t.tab, 4, 14);
     if (simulate) {
         const int sim_w = text_width("SIM", t.tab) + 8;
         right -= sim_w + 6;

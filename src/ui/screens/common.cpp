@@ -197,10 +197,9 @@ PinCell pin_map_cell(const AppContext& ctx, PinMapMode mode, int number) {
 }
 
 PinCell grove_cell(const AppContext& ctx, PinMapMode mode, int index) {
-    (void)ctx;
     PinCell c;
     if (index == 0) {
-        c.big = "gnd";
+        c.big = "GND";
         c.state = PinCellState::Power;
         return c;
     }
@@ -212,7 +211,13 @@ PinCell grove_cell(const AppContext& ctx, PinMapMode mode, int index) {
     switch (mode) {
         case PinMapMode::Uart: c.big = index == 2 ? "TX" : "RX"; c.state = PinCellState::Free; break;
         case PinMapMode::I2c: c.big = index == 2 ? "SDA" : "SCL"; c.state = PinCellState::Free; break;
-        case PinMapMode::Gpio: c.big = "free"; c.state = PinCellState::Free; break;
+        case PinMapMode::Gpio: {
+            // The Grove signals are the header's G14/G15 (pins 12 and 14).
+            const PinCell header = pin_map_cell(ctx, mode, index == 2 ? 12 : 14);
+            c.big = index == 2 ? "G14" : "G15";
+            c.state = header.state;
+            break;
+        }
         case PinMapMode::Spi: c.big = "—"; c.state = PinCellState::NotInMode; break;
     }
     return c;
