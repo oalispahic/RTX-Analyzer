@@ -44,11 +44,11 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 
 - **Straight on the device**, if it is online:
   ```sh
-  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.3.0/RTXAnalyzer_1.3.0_rev1_arm64.deb
+  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.4.0/RTXAnalyzer_1.4.0_rev1_arm64.deb
   ```
 - **From your computer over Wi-Fi**, replacing `pi` and the address with your device's user and IP:
   ```sh
-  scp RTXAnalyzer_1.3.0_rev1_arm64.deb pi@192.168.1.10:~
+  scp RTXAnalyzer_1.4.0_rev1_arm64.deb pi@192.168.1.10:~
   ```
 - **On a USB stick or the SD card**, by copying the file across.
 
@@ -57,7 +57,7 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 On the device (in a terminal, or over `ssh`):
 
 ```sh
-sudo apt install ./RTXAnalyzer_1.3.0_rev1_arm64.deb
+sudo apt install ./RTXAnalyzer_1.4.0_rev1_arm64.deb
 ```
 
 `apt` also installs the few libraries it needs (FreeType, libpng, libjpeg) if they are missing. The
