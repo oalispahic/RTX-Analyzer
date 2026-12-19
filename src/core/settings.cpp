@@ -197,6 +197,10 @@ bool load_settings(const std::string& path, Settings& s, std::string& error) {
     s.clock.method = static_cast<hw::ClockMethod>(std::clamp(to_int(get("clock.method"), 0), 0, 2));
     s.clock.hz = static_cast<uint32_t>(std::max(1, to_int(get("clock.hz"), static_cast<int>(s.clock.hz))));
     s.clock.duty = std::clamp(to_int(get("clock.duty"), s.clock.duty), 1, 99);
+    s.signal.gpio = to_int(get("signal.gpio"), s.signal.gpio);
+    s.signal.repeat = static_cast<uint32_t>(std::max(0, to_int(get("signal.repeat"), static_cast<int>(s.signal.repeat))));
+    if (has("signal.idle_high")) s.signal.idle_high = to_bool(get("signal.idle_high"));
+    if (has("signal.steps")) s.signal.steps = hw::signal_steps_from_text(get("signal.steps"));
 
     if (has("power.on_start")) s.power_on_start = to_bool(get("power.on_start"));
     if (has("power.ext_5v")) s.power.ext_5v = to_bool(get("power.ext_5v"));
@@ -275,6 +279,8 @@ bool save_settings(const std::string& path, const Settings& s, std::string& erro
         << "\ncs_active_high=" << yes(s.spi.cs_active_high) << "\ntx=" << s.spi_tx << "\n";
     out << "\n[clock]\ngpio=" << s.clock.gpio << "\nmethod=" << static_cast<int>(s.clock.method)
         << "\nhz=" << s.clock.hz << "\nduty=" << s.clock.duty << "\n";
+    out << "\n[signal]\ngpio=" << s.signal.gpio << "\nrepeat=" << s.signal.repeat
+        << "\nidle_high=" << yes(s.signal.idle_high) << "\nsteps=" << hw::signal_steps_to_text(s.signal.steps) << "\n";
     out << "\n[power]\non_start=" << yes(s.power_on_start) << "\next_5v=" << yes(s.power.ext_5v)
         << "\ngrove_5v=" << yes(s.power.grove_5v) << "\next_gpio=" << yes(s.power.ext_gpio) << "\n";
     out << "\n[wire]\nmode=" << s.wire_mode << "\na=" << s.wire_a << "\nb=" << s.wire_b << "\n";

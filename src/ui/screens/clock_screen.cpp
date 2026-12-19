@@ -1,5 +1,6 @@
 /*
- * RTX Analyzer - CLOCK: a square-wave clock on a chosen GPIO.
+ * RTX Analyzer - CLOCK: a square-wave clock on a chosen GPIO, and (S) the
+ * signal builder for pulse sequences.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -30,14 +31,52 @@ std::string precise_hz(double hz) {
 
 class ClockScreen final : public Screen {
 public:
-    using Screen::Screen;
+    explicit ClockScreen(AppContext& ctx)
+        : Screen(ctx), signal_(make_signal_screen(ctx, [this] { show_signal_ = false; invalidate(); })) {}
 
     const char* tab_name() const override { return "CLK"; }
 
-    void on_enter() override { fix_method(); }
+    void on_enter() override {
+        fix_method();
+        signal_->on_enter();
+    }
 
-    std::string title() const override { return "Clock out"; }
+    // In signal mode every call goes to the signal builder.
+    std::string title() const override { return show_signal_ ? signal_->title() : "Clock out"; }
+    uint32_t pad_color(int number) const override {
+        return show_signal_ ? signal_->pad_color(number) : clock_pad_color(number);
+    }
+    bool focus_gpio(int gpio) override { return show_signal_ && signal_->focus_gpio(gpio); }
+    void build(lv_obj_t* root) override {
+        if (show_signal_) {
+            signal_->build(root);
+        } else {
+            build_clock(root);
+        }
+    }
+    std::vector<Hint> hints() const override { return show_signal_ ? signal_->hints() : clock_hints(); }
+    bool on_key(const Key& key) override {
+        if (show_signal_) {
+            return signal_->on_key(key);
+        }
+        if (key.is('s')) {
+            show_signal_ = true;
+            signal_->on_enter();
+            return true;
+        }
+        return clock_key(key);
+    }
+    void on_tick() override {
+        if (show_signal_) {
+            signal_->on_tick();
+        } else {
+            clock_tick();
+        }
+    }
     std::string subtitle() const override {
+        if (show_signal_) {
+            return signal_->subtitle();
+        }
         const auto st = hw::ClockOut::instance().status();
         if (!st.error.empty()) {
             return st.error;
@@ -45,11 +84,15 @@ public:
         return st.running ? "● running " + precise_hz(st.actual_hz) : "stopped";
     }
     uint32_t subtitle_color() const override {
+        if (show_signal_) {
+            return signal_->subtitle_color();
+        }
         const auto st = hw::ClockOut::instance().status();
         if (!st.error.empty()) return theme().error;
         return st.running ? theme().out : kNone;
     }
-    uint32_t pad_color(int number) const override {
+private:
+    uint32_t clock_pad_color(int number) const {
         const auto st = hw::ClockOut::instance().status();
         const int g = st.running ? st.config.gpio : ctx_.settings.clock.gpio;
         if (hw::ext_header()[static_cast<size_t>(number - 1)].gpio == g) {
@@ -58,7 +101,7 @@ public:
         return usage_color(number);
     }
 
-    void build(lv_obj_t* root) override {
+    void build_clock(lv_obj_t* root) {
         const auto& t = theme();
         auto& c = ctx_.settings.clock;
         const auto st = hw::ClockOut::instance().status();
@@ -80,15 +123,15 @@ public:
                st.running ? ButtonKind::Danger : ButtonKind::Primary);
     }
 
-    std::vector<Hint> hints() const override {
-        return {{"↑↓", "Row"},
-                {"‹ ›", "Set"},
+    std::vector<Hint> clock_hints() const {
+        return {{"‹ ›", "Set"},
                 {"Spc", hw::ClockOut::instance().running() ? "Stop" : "Start", true},
                 {"E", "Hz"},
+                {"S", "Signal"},
                 {"Esc", "Home"}};
     }
 
-    bool on_key(const Key& key) override {
+    bool clock_key(const Key& key) {
         auto list = fields();
         const int count = static_cast<int>(list.size());
         if (key.code == ' ') {
@@ -122,13 +165,12 @@ public:
         }
     }
 
-    void on_tick() override {
+    void clock_tick() {
         if (++ticks_ % 10 == 0 && hw::ClockOut::instance().running()) {
             invalidate();
         }
     }
 
-private:
     static std::string method_note(hw::ClockMethod method) {
         switch (method) {
             case hw::ClockMethod::Spi: return "SPI SCLK: very fast, short gaps between 32768-cycle bursts";
@@ -260,6 +302,8 @@ private:
         return buffer;
     }
 
+    std::unique_ptr<Screen> signal_;
+    bool show_signal_{false};
     int focus_{0};
     int scroll_{0};
     int ticks_{0};

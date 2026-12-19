@@ -11,6 +11,7 @@
 #include "pin_engine.h"
 #include "power.h"
 #include "serial.h"
+#include "signal_out.h"
 #include "spi.h"
 
 #include <string>
@@ -56,6 +57,7 @@ struct Settings {
     hw::SpiConfig spi;
     std::string spi_tx{"9F 00 00 00"};
     hw::ClockConfig clock;
+    hw::SignalConfig signal{26, 1, false, hw::default_signal_steps()};
     bool power_on_start{true};  // bring up 5V rails / EXT GPIO mode at launch
     hw::PowerWants power;
     int wire_mode{0};           // 0 UART loopback, 1 GPIO pair, 2 find wire

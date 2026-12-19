@@ -11,6 +11,7 @@
 #include "pin_engine.h"
 #include "script.h"
 #include "settings.h"
+#include "signal_out.h"
 
 #include <algorithm>
 
@@ -168,6 +169,7 @@ private:
             engine::ScriptHost::instance().stop();
             engine::PinEngine::instance().stop_all();
             hw::ClockOut::instance().stop();
+            hw::SignalOut::instance().stop();
             release_grove_mux();
             toast("all pins released", Tone::Good);
         };
