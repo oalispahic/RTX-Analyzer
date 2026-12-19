@@ -134,7 +134,7 @@ public:
     // Scripted key presses for headless screenshots (RTX_TOUR).
     void inject(uint32_t key) { handle_key(key, false); handle_release(key); }
     // A key held past the long-press time (no release: the pin map stays up).
-    void inject_hold(uint32_t key) { handle_key(key, false); handle_key(key, true); }
+    void inject_hold(uint32_t key) { handle_key(key, false); handle_key(key, true); delete_held_ = false; }
     void render_now();
 
 private:
@@ -163,7 +163,10 @@ private:
     bool pin_map_open_{false};
     PinMapMode pin_map_mode_{PinMapMode::Gpio};
     int pin_map_cursor_{2};   // index in display order (odd row 0..6, even row 7..13)
-    int tab_before_hold_{0};
+    bool delete_held_{false};   // Backspace/Delete is down
+    bool back_pending_{false};  // its press waits for release or a hold
+    bool run_key(const Key& key);
+    static bool is_delete(uint32_t code) { return code == kKeyBackspace || code == kKeyDelete; }
     uint32_t pin_map_ticks_{0};  // Tab switches on press; a hold returns here
 
     bool prompt_open_{false};
