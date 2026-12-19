@@ -11,6 +11,7 @@
 #include "gpio.h"
 #include "power.h"
 #include "script.h"
+#include "signal_out.h"
 
 #include <algorithm>
 
@@ -107,7 +108,7 @@ private:
             {"I2C", "bus scan", "Scan the I2C bus", {8, 10}, 2},
             {"SPI", "transfer", "SPI transfers", {7, 9, 11, 13}, 3},
             {"GPIO", "9 pins", "Program pins by hand", {1, 3, 5}, 4},
-            {"CLK", "clock out", "Square wave on a pin", {5}, 5},
+            {"CLK", "clock, signal", "Clock out and signal builder", {5}, 5},
             {"WIRE", "loop test", "Test a wire or cable", {12, 14}, 6},
             {"PWR", "battery", "5 V rails and EXT pins", {6}, 7},
             {"SET", "options", "Theme and simulation", {}, 8},
@@ -136,6 +137,9 @@ private:
                 const auto st = hw::ClockOut::instance().status();
                 if (st.running) {
                     return "▶ " + human_hz(st.config.hz);
+                }
+                if (hw::SignalOut::instance().running()) {
+                    return "▶ signal";
                 }
                 return "";
             }

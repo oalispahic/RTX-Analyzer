@@ -17,6 +17,7 @@
 #include "screenshot_service.h"
 #include "script.h"
 #include "settings.h"
+#include "signal_out.h"
 #include "shell.h"
 #include "theme.h"
 
@@ -163,6 +164,10 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         {"clock", 5, {}},
         {"clock_run", -1, {' '}},
         {"", -1, {' '}},
+        {"signal", -1, {'s'}},
+        {"signal_step", -1, {kKeyEnter}},
+        {"signal_run", -1, {kKeyEsc, kKeyUp, kKeyUp, kKeyLeft, kKeyDown, kKeyDown, ' '}},
+        {"", -1, {' ', kKeyEsc}},
         {"wire", 6, {}},
         {"wire_run", -1, {' '}},
         {"wire_gpio_run", -1, {' ', kKeyRight, ' '}},
@@ -186,6 +191,9 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         shell.invalidate();
         pump(100);
         for (const auto& step : steps) {
+            if (step.tab == 5) {
+                engine::ScriptHost::instance().stop();  // the script tour holds the CLK pins
+            }
             if (step.tab >= 0) {
                 shell.show_tab(step.tab);
                 pump(60);
@@ -214,6 +222,7 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         }
         engine::ScriptHost::instance().stop();
         hw::ClockOut::instance().stop();
+        hw::SignalOut::instance().stop();
     }
 }
 
@@ -316,6 +325,7 @@ int Application::run() {
     platform::clear_key_release_listener(key_release_listener, &shell);
     engine::ScriptHost::instance().stop();
     hw::ClockOut::instance().stop();
+    hw::SignalOut::instance().stop();
     if (ctx.settings.release_on_exit) {
         engine::PinEngine::instance().stop_all();
         hw::Gpio::instance().release_all();

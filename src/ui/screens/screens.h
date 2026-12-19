@@ -10,6 +10,7 @@
 #include "pin_engine.h"
 #include "shell.h"
 
+#include <functional>
 #include <memory>
 #include <initializer_list>
 #include <string>
@@ -22,6 +23,8 @@ std::unique_ptr<Screen> make_i2c_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_spi_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_gpio_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_clock_screen(AppContext& ctx);
+// Signal builder, shown inside the CLK page; on_exit returns to the clock.
+std::unique_ptr<Screen> make_signal_screen(AppContext& ctx, std::function<void()> on_exit);
 std::unique_ptr<Screen> make_wire_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_power_screen(AppContext& ctx);
 std::unique_ptr<Screen> make_settings_screen(AppContext& ctx);

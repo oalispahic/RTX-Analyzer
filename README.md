@@ -44,11 +44,11 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 
 - **Straight on the device**, if it is online:
   ```sh
-  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.3.0/RTXAnalyzer_1.3.0_rev1_arm64.deb
+  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.4.0/RTXAnalyzer_1.4.0_rev1_arm64.deb
   ```
 - **From your computer over Wi-Fi**, replacing `pi` and the address with your device's user and IP:
   ```sh
-  scp RTXAnalyzer_1.3.0_rev1_arm64.deb pi@192.168.1.10:~
+  scp RTXAnalyzer_1.4.0_rev1_arm64.deb pi@192.168.1.10:~
   ```
 - **On a USB stick or the SD card**, by copying the file across.
 
@@ -57,7 +57,7 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 On the device (in a terminal, or over `ssh`):
 
 ```sh
-sudo apt install ./RTXAnalyzer_1.3.0_rev1_arm64.deb
+sudo apt install ./RTXAnalyzer_1.4.0_rev1_arm64.deb
 ```
 
 `apt` also installs the few libraries it needs (FreeType, libpng, libjpeg) if they are missing. The
@@ -196,6 +196,26 @@ presets, Enter types any value such as `32768`, `4k` or `12.5M`), then press `Sp
 
 The CardputerZero does not route any of the SoC's hardware clock (GPCLK) or hardware PWM pins to the EXT header,
 so these three are the fastest clocks the header can produce.
+
+### Signal builder
+
+Press `S` on the CLK page to open the signal builder. It plays a sequence of steps on one GPIO, as many steps as
+you like (up to 32), for example *2 pulses of 25 ms, a 100 ms pause, then 500 ms high*:
+
+| Step | What it does |
+| --- | --- |
+| `HIGH` | Holds the pin high for a time |
+| `LOW` | Holds the pin low for a time (a pause) |
+| `PULSES` | N high pulses of a width, with a low gap between them (not after the last one) |
+| `CLOCK` | A 50 % square wave at 1 Hz to 20 kHz for a time |
+
+The strip at the top draws the whole sequence (each step gets a few pixels, the rest is by length) and a yellow
+playhead while it plays. In the list, `↑`/`↓` pick a step, `←`/`→` change its length (its count for `PULSES`),
+`E` types a value (`25`, `1.5s`, `500us`; a bare number is ms), `Enter` opens the step editor, `A` adds a copy of
+the step below it, `D` deletes it and `[`/`]` move it. Below the steps are the pin, Repeat (once, 2 to 100 times
+or Loop) and the idle level the pin sits at before and after. `Space` plays and stops; when a run ends the pin is
+held at the idle level until you play again, press `R` or change the pin. A real-time thread plays the edges on an
+absolute schedule, so long sequences do not drift. The sequence is saved with the settings.
 
 ### Wire checker
 
@@ -475,7 +495,7 @@ DESTDIR="$PWD/out" cmake --install build/cp0-cross --prefix /
 
 ```text
 src/hw/       GPIO (chardev v2), UART (termios2 + soft), I2C (kernel + soft), SPI (spidev + soft), pads, board pinout,
-              clock outputs, power.cpp (M5IOE1 5V rails / EXT mode bring-up, UART check)
+              clock outputs, signal builder player, power.cpp (M5IOE1 5V rails / EXT mode bring-up, UART check)
 src/engine/   pin behaviour engine, .pcs interpreter, Python runner
 src/core/     settings (INI in $SPKG_DATA_DIR/rtx-analyzer.conf)
 src/ui/       themes, drawing helpers, shell (tabs, footer, prompt, toast) and the screens
