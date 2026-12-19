@@ -8,7 +8,7 @@
 </div>
 
 <p align="center">
-  <img src="./screenshot/readme_home@2x.png" alt="RTX Analyzer home screen, Turbo+ theme" width="320" />
+  <img src="./screenshot/readme_home@2x.png" alt="RTX Analyzer home screen, Modern theme" width="320" />
 </p>
 
 RTX Analyzer (RX/TX) turns the CardputerZero into a quick bench tool. You open a serial terminal at any baud
@@ -18,14 +18,19 @@ Every protocol lets you pick its pins, and every setting is saved between runs.
 It is built from the CardputerZero LVGL template (C++17, LVGL 9.5, CMake) and is packaged with
 [spkg](https://github.com/spirala99/spkg), which builds it on the spkg build servers from `spkg.json`.
 
-| Turbo+ (default) | Phosphor+ (Settings → Theme) |
+| Modern (default) | |
+| --- | --- |
+| ![](screenshot/modern_uart_term.png) | ![](screenshot/modern_uart_console.png) |
+| ![](screenshot/modern_gpio_pins_live.png) | ![](screenshot/modern_pinmap_uart.png) |
+| ![](screenshot/modern_i2c_scan.png) | ![](screenshot/modern_gpio_behaviour.png) |
+| ![](screenshot/modern_gpio_scripts.png) | ![](screenshot/modern_power.png) |
+
+Turbo+ (DOS blue) and Phosphor+ (CRT green) are still in Settings → Theme.
+
+| Turbo+ | Phosphor+ |
 | --- | --- |
 | ![](screenshot/turbo_gpio_pins.png) | ![](screenshot/phosphor_gpio_pins.png) |
 | ![](screenshot/turbo_uart_term.png) | ![](screenshot/phosphor_uart_term.png) |
-| ![](screenshot/turbo_i2c_scan.png) | ![](screenshot/phosphor_i2c_scan.png) |
-| ![](screenshot/turbo_gpio_marked_live.png) | ![](screenshot/phosphor_clock_run.png) |
-| ![](screenshot/turbo_gpio_scripts.png) | ![](screenshot/phosphor_gpio_editor.png) |
-| ![](screenshot/turbo_wire_run.png) | ![](screenshot/phosphor_power.png) |
 
 ## Install on a CardputerZero
 
@@ -108,8 +113,10 @@ Then copy the `.deb` to the device and install it as in step 2.
 
 The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock), WIRE, PWR (power) and SET (settings)**. Home has a
 tile for each page; press `1` to `8` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
-to Home. Press `Esc` twice on Home to quit. Every page shows the EXT header strip at the top, with the pins in
-use highlighted, and the Grove port on the side.
+to Home. Press `Esc` twice on Home to quit. The header of every page shows a small map of the 14-pin EXT header
+with the pins in use lit. **Hold `Tab`** for the full pin map: every pin with its number, GPIO and role in the
+current mode. `,` and `.` switch the mode (GPIO, UART, I2C, SPI), the arrows move the cursor, `Enter` jumps to
+that pin's page, and releasing `Tab` closes it.
 
 ### UART
 
@@ -119,9 +126,15 @@ use highlighted, and the Grove port on the side.
 - **Baud:** use the presets from 300 baud to 3 Mbaud, or press Enter to type any rate, such as 31250 or 250k. Arbitrary
   rates use `termios2`/`BOTHER`.
 - **Frame:** data bits 5 to 8, parity NONE/EVEN/ODD, 1 or 2 stop bits, and flow control NONE, RTS/CTS or XON/XOFF.
-- **Terminal:** you can set the TX line ending (none, CR, LF, CRLF), ASCII or HEX view, send as text or hex, local
-  echo and timestamps. In the terminal, `/` commands change settings live: `/hex`, `/ascii`, `/hexsend`, `/eol`,
-  `/echo`, `/time`, `/baud N` and `/clear`.
+- **Terminal:** `Open` shows the compact terminal (tab bar hidden, RX/TX lamps, baud and line ending on screen).
+  `Ctrl+F` switches to the full-screen console, which fits about 50 % more lines; `Esc` steps back
+  console → compact → setup.
+- **Scrolling:** `↑`/`↓` scroll one line, `←`/`→` (or `Tab`/`Shift+Tab`) scroll one page, `Home`/`End` jump to the
+  start or the live end. While you are scrolled back, new lines do not move the view: a `↓ live +N` pill counts
+  them, and `Enter` on an empty line jumps back to live. The terminal keeps the last 2000 lines.
+- **Terminal keys:** `Ctrl+D` timestamps, `Ctrl+X` hex view, `Ctrl+E` line ending, `Ctrl+A` text size S/M/L,
+  `Ctrl+L` clear. `/` commands still work: `/hex`, `/ascii`, `/hexsend`, `/eol`, `/echo`, `/time`, `/baud N`,
+  `/full` and `/clear`. RX lines are cyan, your TX lines yellow, and lines with `ERR`/`WARN` are tinted.
 
 ### I2C
 
@@ -231,7 +244,8 @@ leaves alone; switching the Grove port to I2C only works when `/sys/class/leds/g
 
 ### Settings
 
-- Theme TURBO+ / PHOSPHOR+
+- Theme Modern (default), Turbo+ or Phosphor+
+- Text size S / M / L for the terminal
 - Grove side
 - Grove mux auto (G4) or off
 - Hardware AUTO or forced SIM
@@ -424,6 +438,7 @@ first run.
 | `F` / `X` / `Z` / `C` | Up, down, left, right, as printed on the keys (with or without `fn`). In text fields, the editor and the UART terminal they type letters, and `fn` + `F`/`X`/`Z`/`C` are the arrows |
 | `` ` `` | Esc: back. Press it twice on Home to quit |
 | `Tab` / `Shift+Tab` | Next or previous tab, or indent in the editor |
+| Hold `Tab` | Full-screen pin map, closes on release |
 | `Enter` | Open or activate |
 | `Backspace` | Delete in text fields, otherwise back |
 | Other letters and digits | Page shortcuts, shown in the footer (`Shift` + `F`/`X`/`Z`/`C` types the letter) |
@@ -452,8 +467,9 @@ cmake --build --preset cp0-cross-rel
 DESTDIR="$PWD/out" cmake --install build/cp0-cross --prefix /
 ```
 
-`RTX_TOUR=<dir> ./rtx_analyzer` renders every page in both themes to PNG files and exits. The screenshots in
-`screenshot/` were made this way. `RTX_THEME=phosphor` forces a theme for one run.
+`RTX_TOUR=<dir> ./rtx_analyzer` renders every page in all three themes to PNG files and exits
+(`RTX_TOUR_THEME=modern` limits it to one). The screenshots in `screenshot/` were made this way.
+`RTX_THEME=modern|turbo|phosphor` forces a theme for one run.
 
 ### Source layout
 

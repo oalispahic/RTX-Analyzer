@@ -7,6 +7,7 @@
 #include "shell.h"
 
 #include "screens/screens.h"
+#include "board.h"
 #include "script.h"
 
 #include <algorithm>
@@ -18,6 +19,10 @@ void AppContext::save() {
     if (!core::save_settings(settings_path, settings, error) && shell) {
         shell->toast(error, Tone::Error);
     }
+}
+
+uint32_t Screen::pad_color(int header_number) const {
+    return usage_color(header_number);
 }
 
 void Screen::invalidate() {
@@ -137,18 +142,31 @@ uint32_t Shell::map_arrow_letters(uint32_t code) const {
 bool Shell::handle_key(uint32_t code, bool long_press) {
     code = map_arrow_letters(code);
     Key key{code, long_press};
+    if (!long_press && !toast_text_.empty() && toast_tone_ != Tone::Warn) {
+        toast_text_.clear();  // any key dismisses a toast
+        dirty_ = true;
+    }
     if (prompt_open_) {
         return prompt_key(key);
+    }
+    if (pin_map_open_) {
+        return pin_map_key(key);
     }
     auto& screen = *screens_[static_cast<size_t>(tab_)];
     if (long_press) {
         if (code == kKeyEsc && tab_ == 0 && exit_armed_) {
             quit_ = true;
         }
+        // Holding Tab shows the pin map of the screen the hold started on.
+        if (code == kKeyTab && !screen.captures_keys()) {
+            show_tab(tab_before_hold_);
+            open_pin_map();
+        }
         return true;
     }
     if (!screen.captures_keys()) {
         if (code == kKeyTab) {
+            tab_before_hold_ = tab_;
             show_tab(tab_ + 1);
             return true;
         }
@@ -180,10 +198,74 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
     return true;
 }
 
+void Shell::open_pin_map() {
+    pin_map_open_ = true;
+    pin_map_mode_ = screens_[static_cast<size_t>(tab_)]->pin_map_mode();
+    // Start on the first pin the mode uses.
+    const auto& order = hw::ext_header_display_order();
+    pin_map_cursor_ = 2;
+    for (size_t i = 0; i < order.size(); ++i) {
+        if (pin_map_cell(ctx_, pin_map_mode_, order[i]).state == PinCellState::InUse) {
+            pin_map_cursor_ = static_cast<int>(i);
+            break;
+        }
+    }
+    dirty_ = true;
+}
+
+bool Shell::pin_map_key(const Key& key) {
+    if (key.long_press) {
+        return true;
+    }
+    dirty_ = true;
+    const int col = pin_map_cursor_ % 7;
+    const int row = pin_map_cursor_ / 7;
+    switch (key.code) {
+        case kKeyEsc:
+        case kKeyTab:
+        case kKeyBackspace:
+            pin_map_open_ = false;
+            return true;
+        case kKeyLeft:
+            pin_map_cursor_ = row * 7 + (col + 6) % 7;
+            return true;
+        case kKeyRight:
+            pin_map_cursor_ = row * 7 + (col + 1) % 7;
+            return true;
+        case kKeyUp:
+        case kKeyDown:
+            pin_map_cursor_ = (1 - row) * 7 + col;
+            return true;
+        case kKeyEnter: {
+            static const int tabs[] = {4, 1, 2, 3};
+            const int number = hw::ext_header_display_order()[static_cast<size_t>(pin_map_cursor_)];
+            const int gpio = hw::ext_header()[static_cast<size_t>(number - 1)].gpio;
+            pin_map_open_ = false;
+            show_tab(tabs[static_cast<int>(pin_map_mode_)]);
+            if (gpio >= 0) {
+                screens_[static_cast<size_t>(tab_)]->focus_gpio(gpio);
+            }
+            return true;
+        }
+        default:
+            break;
+    }
+    if (key.code == ',' || key.code == '[' || key.code == '<') {
+        pin_map_mode_ = static_cast<PinMapMode>((static_cast<int>(pin_map_mode_) + 3) % 4);
+    } else if (key.code == '.' || key.code == ']' || key.code == '>') {
+        pin_map_mode_ = static_cast<PinMapMode>((static_cast<int>(pin_map_mode_) + 1) % 4);
+    }
+    return true;
+}
+
 void Shell::handle_release(uint32_t key) {
     key = map_arrow_letters(key);
     if (key == kKeyEsc && exit_armed_) {
         exit_armed_ = false;
+    }
+    if (key == kKeyTab && pin_map_open_) {
+        pin_map_open_ = false;
+        dirty_ = true;
     }
 }
 
@@ -193,6 +275,9 @@ void Shell::tick() {
         last_tick_ = now;
         engine::ScriptHost::instance().poll();
         screens_[static_cast<size_t>(tab_)]->on_tick();
+        if (pin_map_open_ && ++pin_map_ticks_ % 10 == 0) {
+            dirty_ = true;
+        }
     }
     if (!toast_text_.empty() && static_cast<int32_t>(now - toast_until_) >= 0) {
         toast_text_.clear();
@@ -218,17 +303,30 @@ void Shell::render() {
     lv_obj_set_style_bg_color(root_, lv_color_hex(t.bg), 0);
     lv_obj_set_style_bg_opa(root_, LV_OPA_COVER, 0);
 
-    std::vector<std::string> tabs;
-    for (const auto& s : screens_) {
-        tabs.emplace_back(s->tab_name());
+    if (pin_map_open_) {
+        draw_pin_map(root_);
+        draw_overlays(root_);
+        return;
     }
+
     auto& screen = *screens_[static_cast<size_t>(tab_)];
     screen.build(root_);
-    draw_tab_bar(root_, tabs, tab_, ctx_.simulate ? "SIM" : "RTX");
-    if (prompt_open_) {
-        draw_footer(root_, {{LV_SYMBOL_NEW_LINE, "ok", true}, {"Bksp", "del"}, {"Esc", "cancel"}});
-    } else {
-        draw_footer(root_, screen.hints());
+    const Chrome chrome = screen.chrome();
+    if (chrome == Chrome::Standard) {
+        std::vector<std::string> tabs;
+        for (const auto& s : screens_) {
+            tabs.emplace_back(s->tab_name());
+        }
+        draw_tab_bar(root_, tabs, tab_);
+        draw_header(root_, screen.title(), screen.subtitle(), screen.subtitle_color(), ctx_.simulate,
+                    [&screen](int number) { return screen.pad_color(number); });
+    }
+    if (chrome != Chrome::None) {
+        if (prompt_open_) {
+            draw_footer(root_, {{"↵", "OK", true}, {"Bksp", "Delete"}, {"Esc", "Cancel"}});
+        } else {
+            draw_footer(root_, screen.hints());
+        }
     }
     draw_overlays(root_);
 }
@@ -236,29 +334,127 @@ void Shell::render() {
 void Shell::draw_overlays(lv_obj_t* root) {
     const auto& t = theme();
     if (prompt_open_) {
-        box(root, 10, 52, 300, 62, t.bar, t.accent, 2);
-        text(root, 16, 55, prompt_title_, t.accent, t.font, 288);
-        box(root, 16, 70, 288, 16, t.field, t.link);
-        const std::string shown = prompt_text_ + "_";
-        const int w = text_width(shown, t.font);
-        const int x = w > 280 ? 20 - (w - 280) : 20;
-        lv_obj_t* clip = box(root, 17, 71, 286, 14, kNone);
-        text(clip, x - 17, (14 - line_height(t.font)) / 2, shown, t.text, t.font);
-        text(root, 16, 90, prompt_help_, t.muted, t.small, 288);
+        box(root, 0, 0, kScreenW, kFooterY, t.bar);
+        box(root, 8, 30, 304, 92, t.field, t.accent, 8, 2);
+        text(root, 18, 38, prompt_title_, t.accent, t.value, 284);
+        box(root, 18, 58, 284, 26, t.bg, t.border, 5);
+        const std::string shown = prompt_text_;
+        const int w = text_width(shown, t.mono);
+        const int room = 268;
+        lv_obj_t* clip = box(root, 24, 59, room + 4, 24, kNone);
+        const int x = w > room ? room - w : 0;
+        text(clip, x, (24 - line_height(t.mono)) / 2, shown, t.text, t.mono);
+        box(root, 24 + x + w + 1, 63, 7, 15, t.text);
+        text(root, 18, 92, prompt_help_, t.dim, t.font, 284);
     }
     if (!toast_text_.empty()) {
-        uint32_t bg = t.bar;
+        uint32_t bg = t.key_bg;
         uint32_t fg = t.text;
+        std::string mark;
         switch (toast_tone_) {
-            case Tone::Good: bg = t.out; fg = 0x000000; break;
-            case Tone::Warn: bg = t.accent; fg = 0x000000; break;
-            case Tone::Error: bg = t.warn; fg = 0x000000; break;
+            case Tone::Good: bg = t.out; fg = t.accent_fg; mark = "✓ "; break;
+            case Tone::Warn: bg = t.accent; fg = t.accent_fg; mark = "! "; break;
+            case Tone::Error: bg = t.error; fg = t.accent_fg; mark = "✕ "; break;
             case Tone::Info: break;
         }
-        const int w = std::min(text_width(toast_text_, t.font) + 12, kScreenW - 8);
-        const int x = (kScreenW - w) / 2;
-        box(root, x, kFooterY - 17, w, 15, bg, t.border, 2);
-        text(root, x + 6, kFooterY - 17 + (15 - line_height(t.font)) / 2, toast_text_, fg, t.font, w - 12);
+        // The toast takes the footer's place.
+        box(root, 0, kFooterY, kScreenW, kFooterH, bg);
+        const int any_w = text_width("any key", t.sub);
+        text_mid(root, kScreenW - 8 - any_w, kFooterY, kFooterH, "any key", fg, t.sub);
+        text_dots(root, 8, kFooterY + (kFooterH - line_height(t.value)) / 2, mark + toast_text_, fg, t.value,
+                  kScreenW - 24 - any_w);
+    }
+}
+
+void Shell::draw_pin_map(lv_obj_t* root) {
+    const auto& t = theme();
+    static const char* names[] = {"GPIO", "UART", "I2C", "SPI"};
+    // Top bar: Pins ‹ MODE ›          TAB release to close
+    box(root, 0, 0, kScreenW, 25, t.bar);
+    box(root, 0, 24, kScreenW, 1, t.border);
+    text_mid(root, 8, 0, 24, "Pins", t.text, t.title);
+    int x = 8 + text_width("Pins", t.title) + 7;
+    arrow_button(root, x, 4, 15, 16, true, false);
+    x += 19;
+    box(root, x, 4, 48, 16, t.accent, kNone, 4);
+    text_mid(root, x, 4, 16, names[static_cast<int>(pin_map_mode_)], t.accent_fg, t.mono, 48, LV_TEXT_ALIGN_CENTER);
+    x += 52;
+    arrow_button(root, x, 4, 15, 16, false, false);
+    const int rw = text_width("release to close", t.sub);
+    text_mid(root, kScreenW - 8 - rw, 0, 24, "release to close", t.dim, t.sub);
+    chip(root, kScreenW - 8 - rw - 6 - (text_width("TAB", t.tab) + 8), 5, "TAB", t.accent, t.accent_fg, t.tab, 4, 14);
+
+    text(root, 12, 28, "TOP HEADER · ODD", t.dim, t.label);
+    text(root, 214, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
+    text(root, 282, 28, "GRV", t.dim, t.label, 30, LV_TEXT_ALIGN_CENTER);
+
+    const auto& order = hw::ext_header_display_order();
+    for (int i = 0; i < 14; ++i) {
+        const int number = order[static_cast<size_t>(i)];
+        const auto cell = pin_map_cell(ctx_, pin_map_mode_, number);
+        const int cx = 8 + (i % 7) * 39;
+        const int cy = 41 + (i / 7) * 46;
+        const bool on = i == pin_map_cursor_;
+        uint32_t bg = t.field;
+        uint32_t bd = kNone;
+        uint32_t fg = t.text;
+        uint32_t fg2 = t.dim;
+        switch (cell.state) {
+            case PinCellState::InUse: bg = t.accent; fg = t.accent_fg; fg2 = t.accent_fg; break;
+            case PinCellState::Free: bg = t.ok_bg; bd = t.out; fg = t.out; fg2 = t.out; break;
+            case PinCellState::NotInMode: bg = t.field; fg = t.muted; fg2 = t.muted; break;
+            case PinCellState::Locked: bg = 0x2A2350; bd = 0x5A4A8A; fg = 0xC9B8F0; fg2 = 0xC9B8F0; break;
+            case PinCellState::Power: bg = t.bg; bd = t.border; fg = t.text; fg2 = t.dim; break;
+        }
+        box(root, cx, cy, 35, 43, bg, on ? t.text : bd, 5, on ? 2 : 1);
+        text(root, cx, cy + 2, std::to_string(number), fg2, t.small, 35, LV_TEXT_ALIGN_CENTER);
+        const lv_font_t* bf = text_width(cell.big, t.strong) > 33 ? t.value : t.strong;
+        text(root, cx, cy + 13, cell.big, fg, bf, 35, LV_TEXT_ALIGN_CENTER);
+        text(root, cx, cy + 28, cell.role, fg2, t.label, 35, LV_TEXT_ALIGN_CENTER);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const auto cell = grove_cell(ctx_, pin_map_mode_, i);
+        const int cy = 41 + (i / 2) * 46 + (i % 2) * 23;
+        uint32_t bg = t.bg;
+        uint32_t bd = t.border;
+        uint32_t fg = t.text;
+        if (cell.state == PinCellState::Free || cell.state == PinCellState::InUse) {
+            bg = t.ok_bg;
+            bd = t.out;
+            fg = t.out;
+        } else if (cell.state == PinCellState::NotInMode) {
+            bg = t.field;
+            bd = kNone;
+            fg = t.muted;
+        }
+        box(root, 282, cy, 30, 20, bg, bd, 4);
+        text_mid(root, 282, cy, 20, cell.big, fg, t.label, 30, LV_TEXT_ALIGN_CENTER);
+    }
+
+    const int number = order[static_cast<size_t>(pin_map_cursor_)];
+    const auto cell = pin_map_cell(ctx_, pin_map_mode_, number);
+    const int cw = text_width("Change", t.value) + 22;
+    text_dots(root, 8, 134 + (14 - line_height(t.value)) / 2, cell.info, t.text, t.value, kScreenW - 24 - cw);
+    key_cap(root, kScreenW - 8 - cw, 134, "↵", true);
+    text_mid(root, kScreenW - 8 - cw + 18, 134, 14, "Change", t.accent, t.value);
+
+    // Legend.
+    box(root, 0, 150, kScreenW, 20, t.bar);
+    box(root, 0, 150, kScreenW, 1, t.border);
+    struct Item {
+        const char* label;
+        uint32_t bg;
+        uint32_t bd;
+    };
+    const Item items[] = {{"in use", t.accent, kNone},
+                          {"free", t.ok_bg, t.out},
+                          {"not in mode", t.field, t.border},
+                          {"locked", 0x2A2350, 0x5A4A8A}};
+    x = 8;
+    for (const auto& item : items) {
+        box(root, x, 155, 9, 9, item.bg, item.bd, 2);
+        text_mid(root, x + 13, 151, 19, item.label, t.soft, t.sub);
+        x += 13 + text_width(item.label, t.sub) + 12;
     }
 }
 

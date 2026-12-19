@@ -1,14 +1,16 @@
 /*
- * RTX Analyzer - PWR: 5V rails, EXT pin mode and header UART health.
+ * RTX Analyzer - PWR: battery, 5V rails, EXT pin mode and header UART health.
  *
  * SPDX-License-Identifier: MIT
  */
 
 #include "screens.h"
 
+#include "device_status.h"
 #include "power.h"
 
 #include <algorithm>
+#include <cstdio>
 
 namespace ui {
 namespace {
@@ -18,57 +20,90 @@ public:
     using Screen::Screen;
 
     const char* tab_name() const override { return "PWR"; }
+    std::string title() const override { return "Power"; }
+    std::string subtitle() const override {
+        if (ctx_.simulate) {
+            return "simulated values";
+        }
+        return all_ok() ? "IO ready" : "check the rails";
+    }
+    uint32_t subtitle_color() const override {
+        return ctx_.simulate || all_ok() ? kNone : theme().warn;
+    }
+    uint32_t pad_color(int number) const override {
+        const auto& t = theme();
+        if (number == 6 && st_.ext_5v.state == hw::RailState::On) {
+            return t.accent;
+        }
+        if ((number == 12 || number == 14) && uart_ok()) {
+            return t.out;
+        }
+        return usage_color(number);
+    }
 
-    void on_enter() override { refresh(false); }
+    void on_enter() override {
+        refresh(false);
+        battery_ = platform::read_device_status();
+    }
 
     void build(lv_obj_t* root) override {
         const auto& t = theme();
-        draw_pin_strip(root, [&](int number) {
-            if (number == 6 && st_.ext_5v.state == hw::RailState::On) {
-                return PinStyle{t.out, 0x000000};
-            }
-            if ((number == 12 || number == 14) && uart_ok()) {
-                return PinStyle{t.out, 0x000000};
-            }
-            return usage_style(number);
-        });
-
-        auto list = fields();
-        focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        draw_form(root, 8, 44, 174, 72, 5, list, focus_, 0, 16);
-
-        // Live state column.
-        const int px = 188;
-        const int pw = 126;
-        box(root, px, 44, pw, 80, t.code_bg, all_ok() ? t.out : t.border, 3);
-        int y = 48;
-        state_row(root, px + 6, y, "EXT 5V", st_.ext_5v);
-        state_row(root, px + 6, y += 15, "Grove 5V", st_.grove_5v);
-        state_row(root, px + 6, y += 15, "Pins 1/3", st_.ext_gpio, "GPIO", "USB");
-        text(root, px + 6, y += 15, "UART", t.dim, t.small);
-        chip(root, px + 64, y, uart_ok() ? "READY" : "CHECK", uart_ok() ? t.out : t.warn, 0x000000, t.small, 4, 12);
-        text(root, px + 6, y + 15, st_.expander_ok ? st_.expander_note : "! " + st_.expander_note,
-             st_.expander_ok ? t.muted : t.warn, t.small, pw - 12);
-
-        text(root, 8, 128, st_.uart.summary, uart_ok() ? t.dim : t.warn, t.small, 306);
-        if (!st_.uart.fixes.empty()) {
-            text(root, 8, 141, "fix once: " + st_.uart.fixes.front(), t.muted, t.small, 306);
-        } else {
-            text(root, 8, 141, "Rails stay on after exit, until reboot. Space re-applies.", t.muted, t.small, 306);
+        // Battery card.
+        const int bx = 8;
+        const int by = kContentY + 1;
+        box(root, bx, by, 126, 100, t.field, kNone, 8);
+        text(root, bx + 9, by + 9, "BATTERY", t.dim, t.label);
+        int pct = battery_.battery_percent;
+        int mv = battery_.battery_mv;
+        bool charging = battery_.battery_charging;
+        if (ctx_.simulate && pct < 0) {
+            pct = 82;
+            mv = 3940;
+            charging = false;
         }
+        text(root, bx + 9, by + 24, pct >= 0 ? std::to_string(pct) + " %" : "— %", t.text, t.huge);
+        char volts[24];
+        if (mv > 0) {
+            std::snprintf(volts, sizeof(volts), "%.2f V", mv / 1000.0);
+        } else {
+            std::snprintf(volts, sizeof(volts), "— V");
+        }
+        text(root, bx + 9, by + 59, volts, t.text, t.mono);
+        text(root, bx + 9, by + 78, pct < 0 ? "no fuel gauge" : (charging ? "charging" : "discharging"),
+             charging ? t.out : t.dim, t.font);
+
+        // Rail rows.
+        const auto rows = this->rows();
+        focus_ = std::clamp(focus_, 0, static_cast<int>(rows.size()) - 1);
+        constexpr int kVisible = 3;
+        scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(rows.size()));
+        const int rx = 142;
+        const int rw = 166;
+        for (int i = 0; i < kVisible && scroll_ + i < static_cast<int>(rows.size()); ++i) {
+            const auto& r = rows[static_cast<size_t>(scroll_ + i)];
+            const bool on = scroll_ + i == focus_;
+            const int y = by + i * 34;
+            card(root, rx, y, rw, 31, on, 7);
+            text(root, rx + 8, y + 2, r.title, on ? t.accent : t.text, t.value, rw - 50);
+            text_dots(root, rx + 8, y + 16, r.sub, r.sub_color, t.small, rw - 52);
+            if (r.chip.empty()) {
+                toggle(root, rx + rw - 36, y + 8, r.on);
+            } else {
+                const int cw = text_width(r.chip, t.value) + 10;
+                box(root, rx + rw - 8 - cw, y + 7, cw, 17, r.chip_bg, kNone, 4);
+                text_mid(root, rx + rw - 8 - cw, y + 7, 17, r.chip, r.chip_fg, t.value, cw, LV_TEXT_ALIGN_CENTER);
+            }
+        }
+        scroll_thumb(root, rx + rw + 2, by, 100, scroll_, kVisible, static_cast<int>(rows.size()));
     }
 
     std::vector<Hint> hints() const override {
-        return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "toggle"},
-                {"Spc", "apply now", true},
-                {"Esc", "home"}};
+        return {{"↑↓", "Row"}, {"Spc", "Switch", true}, {"R", "Apply"}, {"Esc", "Home"}};
     }
 
     bool on_key(const Key& key) override {
-        auto list = fields();
-        const int count = static_cast<int>(list.size());
-        if (key.code == ' ') {
+        const int count = static_cast<int>(rows().size());
+        if (key.is('r')) {
             refresh(true);
             toast(all_ok() ? "IO ready" : "some IO still off", all_ok() ? Tone::Good : Tone::Warn);
             return true;
@@ -82,27 +117,90 @@ public:
                 return true;
             case kKeyLeft:
             case kKeyRight:
-            case kKeyEnter: {
-                auto& f = list[static_cast<size_t>(focus_)];
-                if (f.activate && key.code == kKeyEnter) {
-                    f.activate();
-                } else if (f.change) {
-                    f.change(key.code == kKeyLeft ? -1 : 1);
-                }
+            case kKeyEnter:
+            case ' ':
+                flip(focus_);
                 return true;
-            }
             default:
                 return false;
         }
     }
 
     void on_tick() override {
-        if (++ticks_ % 80 == 0) {  // ~2 s
+        if (++ticks_ % 40 == 0) {  // ~2 s
             refresh(false);
+            battery_ = platform::read_device_status();
         }
     }
 
 private:
+    struct Row {
+        std::string title;
+        std::string sub;
+        uint32_t sub_color;
+        bool on;
+        std::string chip;  // non-empty: show a chip instead of a switch
+        uint32_t chip_bg;
+        uint32_t chip_fg;
+    };
+
+    std::vector<Row> rows() const {
+        const auto& t = theme();
+        const auto& s = ctx_.settings;
+        auto rail = [&](const char* title, const char* where, const hw::RailStatus& r, bool wanted) {
+            const bool is_on = r.state == hw::RailState::On;
+            const bool unknown = r.state == hw::RailState::Unknown;
+            std::string sub = std::string(where) + " · " + (unknown ? "unknown" : (is_on ? "on" : "off"));
+            if (!r.error.empty()) {
+                sub = r.error;
+            }
+            const bool good = !unknown && is_on == wanted;
+            return Row{title, sub, good ? t.dim : t.warn, wanted, "", 0, 0};
+        };
+        std::vector<Row> list;
+        list.push_back(rail("Header 5 V", "pin 6", st_.ext_5v, s.power.ext_5v));
+        list.push_back(rail("Grove 5 V", "max 500 mA", st_.grove_5v, s.power.grove_5v));
+        {
+            const bool gpio = st_.ext_gpio.state == hw::RailState::On;
+            Row r{"Pins 1 / 3", gpio ? "GPIO G26 · G23" : "USB D+ D−", t.dim, s.power.ext_gpio, "", 0, 0};
+            if (gpio != s.power.ext_gpio || st_.ext_gpio.state == hw::RailState::Unknown) {
+                r.sub_color = t.warn;
+            }
+            list.push_back(r);
+        }
+        list.push_back(Row{"Header UART", st_.uart.summary.empty() ? "pins 12 · 14" : st_.uart.summary,
+                           uart_ok() ? t.dim : t.warn, false, uart_ok() ? "ready" : "check",
+                           uart_ok() ? t.ok_bg : t.warn_bg, uart_ok() ? t.out : t.warn});
+        list.push_back(Row{"At launch", s.power_on_start ? "bring IO up on start" : "leave IO as it is", t.dim,
+                           s.power_on_start, "", 0, 0});
+        list.push_back(Row{"IO expander", st_.expander_note, st_.expander_ok ? t.dim : t.warn, false,
+                           st_.expander_ok ? "ok" : "!", st_.expander_ok ? t.ok_bg : t.warn_bg,
+                           st_.expander_ok ? t.out : t.warn});
+        return list;
+    }
+
+    void flip(int row) {
+        auto& s = ctx_.settings;
+        switch (row) {
+            case 0: s.power.ext_5v = !s.power.ext_5v; break;
+            case 1: s.power.grove_5v = !s.power.grove_5v; break;
+            case 2: s.power.ext_gpio = !s.power.ext_gpio; break;
+            case 4:
+                s.power_on_start = !s.power_on_start;
+                ctx_.save();
+                invalidate();
+                return;
+            default:
+                refresh(true);
+                if (!st_.uart.fixes.empty()) {
+                    toast("fix once: " + st_.uart.fixes.front(), Tone::Warn);
+                }
+                return;
+        }
+        ctx_.save();
+        refresh(true);
+    }
+
     bool uart_ok() const {
         return st_.uart.device_ok && st_.uart.enabled && !st_.uart.console_on_uart && st_.uart.pins_ok;
     }
@@ -120,65 +218,10 @@ private:
         invalidate();
     }
 
-    void state_row(lv_obj_t* root, int x, int y, const char* label, const hw::RailStatus& r,
-                   const char* on = "ON", const char* off = "OFF") const {
-        const auto& t = theme();
-        text(root, x, y, label, t.dim, t.small);
-        const bool is_on = r.state == hw::RailState::On;
-        const bool unknown = r.state == hw::RailState::Unknown;
-        const uint32_t bg = unknown ? t.warn : (is_on == r.wanted ? t.out : t.accent);
-        chip(root, x + 58, y, unknown ? "?" : (is_on ? on : off), bg, 0x000000, t.small, 4, 12);
-    }
-
-    std::vector<Field> fields() {
-        auto& s = ctx_.settings;
-        std::vector<Field> list;
-        auto toggle = [this](bool& flag) {
-            return [this, &flag](int) {
-                flag = !flag;
-                ctx_.save();
-                refresh(true);
-            };
-        };
-        Field start{"At launch"};
-        start.options = {"AUTO", "OFF"};
-        start.selected = s.power_on_start ? 0 : 1;
-        start.change = [this, &s](int) {
-            s.power_on_start = !s.power_on_start;
-            ctx_.save();
-            invalidate();
-        };
-        list.push_back(start);
-
-        Field ext{"EXT 5V"};
-        ext.options = {"ON", "OFF"};
-        ext.selected = s.power.ext_5v ? 0 : 1;
-        ext.change = toggle(s.power.ext_5v);
-        list.push_back(ext);
-
-        Field grove{"Grove 5V"};
-        grove.options = {"ON", "OFF"};
-        grove.selected = s.power.grove_5v ? 0 : 1;
-        grove.change = toggle(s.power.grove_5v);
-        list.push_back(grove);
-
-        Field pins{"Pins 1/3"};
-        pins.options = {"GPIO", "USB"};
-        pins.selected = s.power.ext_gpio ? 0 : 1;
-        pins.change = toggle(s.power.ext_gpio);
-        list.push_back(pins);
-
-        Field apply{"Apply", "[ bring up now ]"};
-        apply.activate = [this] {
-            refresh(true);
-            toast(all_ok() ? "IO ready" : "some IO still off", all_ok() ? Tone::Good : Tone::Warn);
-        };
-        list.push_back(apply);
-        return list;
-    }
-
     hw::PowerStatus st_;
+    platform::DeviceStatus battery_;
     int focus_{0};
+    int scroll_{0};
     int ticks_{0};
 };
 

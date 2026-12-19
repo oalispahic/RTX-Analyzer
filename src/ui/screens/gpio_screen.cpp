@@ -73,36 +73,6 @@ const char* kExamplePy =
     "    utime.sleep_ms(250)\n"
     "led.off()\n";
 
-std::string behaviour_summary(const engine::PinSetup& s) {
-    char buffer[64];
-    switch (s.behaviour) {
-        case Behaviour::Free:
-            return "free";
-        case Behaviour::Input:
-            return std::string("input - pull ") + hw::bias_name(s.pull);
-        case Behaviour::Steady:
-            return s.level ? "steady HIGH 3.3 V" : "steady LOW 0 V";
-        case Behaviour::Blink:
-            std::snprintf(buffer, sizeof(buffer), "blink %u ms %d %%", s.period_ms, s.duty);
-            return buffer;
-        case Behaviour::Pwm:
-            std::snprintf(buffer, sizeof(buffer), "pwm %s %d %%", human_hz(s.pwm_hz).c_str(), s.pwm_duty);
-            return buffer;
-        case Behaviour::Pulse:
-            std::snprintf(buffer, sizeof(buffer), "pulse %s %u ms%s", s.level ? "HIGH" : "LOW", s.pulse_ms,
-                          s.pulse_repeat ? " rpt" : "");
-            return buffer;
-        case Behaviour::Follow:
-            return std::string("follow ") + hw::gpio_name(s.source_gpio) + (s.invert ? " inv" : "");
-        case Behaviour::OnEdge:
-            std::snprintf(buffer, sizeof(buffer), "on %s %s: pulse %u ms", hw::gpio_name(s.source_gpio).c_str(),
-                          s.edge == hw::Edge::Rising ? "rise" : (s.edge == hw::Edge::Falling ? "fall" : "edge"),
-                          s.action_ms);
-            return buffer;
-    }
-    return "";
-}
-
 std::string mode_chip(const engine::PinSetup& s) {
     switch (s.behaviour) {
         case Behaviour::Free: return "--";
@@ -122,6 +92,84 @@ public:
 
     bool captures_keys() const override { return view_ == View::Editor; }
 
+    std::string title() const override {
+        switch (view_) {
+            case View::Pins: return "GPIO pins";
+            case View::Behaviour:
+            case View::Voltage: return hw::gpio_name(gpio());
+            case View::Scripts: return "Scripts";
+            case View::Editor: return editing_ + (modified_ ? " *" : "");
+        }
+        return "GPIO";
+    }
+    std::string subtitle() const override {
+        switch (view_) {
+            case View::Pins: {
+                if (!marked_.empty()) {
+                    return std::to_string(marked_.size()) + " marked";
+                }
+                int running = 0;
+                for (int g : hw::user_gpios()) {
+                    if (engine::PinEngine::instance().active(g)) ++running;
+                }
+                return running ? std::to_string(running) + " running" : "9 header pins";
+            }
+            case View::Behaviour:
+            case View::Voltage: {
+                const auto* pin = hw::header_pin_for_gpio(gpio());
+                std::string head = pin ? "pin " + std::to_string(pin->number) : std::string();
+                if (marked_.size() > 1 && marked_.count(gpio())) {
+                    head += " +" + std::to_string(marked_.size() - 1);
+                }
+                return head + (view_ == View::Behaviour ? " · Behaviour" : " · Voltage & drive");
+            }
+            case View::Scripts:
+                return std::to_string(scripts_.size()) + " file" + (scripts_.size() == 1 ? "" : "s");
+            case View::Editor: {
+                auto& host = engine::ScriptHost::instance();
+                if (host.running() && host.name() == editing_) {
+                    return "● running";
+                }
+                if (!check_.ok) {
+                    return "line " + std::to_string(check_.line) + ": " + check_.message;
+                }
+                return "Ln " + std::to_string(row_ + 1) + " · Col " + std::to_string(col_ + 1);
+            }
+        }
+        return "";
+    }
+    uint32_t subtitle_color() const override {
+        const auto& t = theme();
+        switch (view_) {
+            case View::Pins: return marked_.empty() ? kNone : t.pwm;
+            case View::Editor: {
+                auto& host = engine::ScriptHost::instance();
+                if (host.running() && host.name() == editing_) return t.out;
+                return check_.ok ? kNone : t.warn;
+            }
+            default: return kNone;
+        }
+    }
+    uint32_t pad_color(int number) const override {
+        const auto& t = theme();
+        const int g = hw::ext_header()[static_cast<size_t>(number - 1)].gpio;
+        if (g >= 0 && (view_ == View::Behaviour || view_ == View::Voltage || view_ == View::Pins)) {
+            if (g == gpio()) return t.accent;
+            if (marked_.count(g)) return t.pwm;
+        }
+        return usage_color(number);
+    }
+    bool focus_gpio(int g) override {
+        const auto& gpios = hw::user_gpios();
+        auto it = std::find(gpios.begin(), gpios.end(), g);
+        if (it == gpios.end()) {
+            return false;
+        }
+        selected_ = static_cast<int>(it - gpios.begin());
+        view_ = View::Pins;
+        return true;
+    }
+
     void build(lv_obj_t* root) override {
         switch (view_) {
             case View::Pins: build_pins(root); break;
@@ -135,34 +183,21 @@ public:
     std::vector<Hint> hints() const override {
         switch (view_) {
             case View::Pins:
-                return {{LV_SYMBOL_NEW_LINE, "edit", true},
-                        {"M", marked_.empty() ? "mark" : "mark+"},
-                        {"A", "apply"},
-                        {"O", "free"},
-                        {"Spc", "toggle"},
-                        {"V", "volt"},
-                        {"S", "scripts"}};
+                return {{"↵", "Edit", true}, {"M", "Mark"}, {"A", "Apply"}, {"V", "Volt"}, {"S", "Scripts"}};
             case View::Behaviour:
-                return {{"1-8", "type"},
-                        {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "set"},
-                        {LV_SYMBOL_NEW_LINE, "edit"},
-                        {"A", "apply", true},
-                        {"V", "volt"},
-                        {"Esc", ""}};
+                if (editing_param_) {
+                    return {{"‹ ›", "Value", true}, {"↑↓", "Param"}, {"E", "Type"}, {"↵", "Done"}, {"Esc", "Done"}};
+                }
+                return {{"‹ ›", "Type"}, {"↵", "Edit", true}, {"A", "Apply"}, {"V", "Voltage"}, {"Esc", "Pins"}};
             case View::Voltage:
-                return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                        {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "set"},
-                        {"H/L", "level"},
-                        {"A", "apply", true},
-                        {"Esc", ""}};
+                return {{"↑↓", "Row"}, {"‹ ›", "Set"}, {"A", "Apply", true}, {"Esc", "Back"}};
             case View::Scripts:
-                return {{LV_SYMBOL_NEW_LINE, "edit"},
-                        {"R", engine::ScriptHost::instance().running() ? "stop" : "run", true},
-                        {"N", "new"},
-                        {"L", "clear log"},
-                        {"Esc", ""}};
+                return {{"↵", "Edit"},
+                        {"R", engine::ScriptHost::instance().running() ? "Stop" : "Run", true},
+                        {"N", "New"},
+                        {"Esc", "Pins"}};
             case View::Editor:
-                return {{"Tab", "indent"}, {"Bksp", "del"}, {"Esc", "save+back"}};
+                return {{"↑↓", "Line"}, {"Tab", "Indent"}, {"Esc", "Save"}};
         }
         return {};
     }
@@ -269,98 +304,62 @@ private:
         return "";
     }
 
-    // ---------------------------------------------------------------- strip
-    void strip(lv_obj_t* root, int focus_gpio, int src_gpio = -1) {
-        const auto& t = theme();
-        draw_pin_strip(root, [&](int number) {
-            const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];
-            if (pin.gpio >= 0 && pin.gpio == focus_gpio) {
-                return highlight_style();
-            }
-            if (pin.gpio >= 0 && pin.gpio == src_gpio) {
-                return PinStyle{t.in, 0x000000};
-            }
-            return usage_style(number);
-        });
-        box(root, 288, 19, 5, 5, t.out);
-        text(root, 295, 16, "out", t.out, t.small);
-        box(root, 288, 29, 5, 5, t.in);
-        text(root, 295, 26, "in", t.in, t.small);
-        // Grove Y/W are G14/G15 in UART mode.
-        std::vector<std::pair<std::string, PinStyle>> cells{{"GND", {t.power_bg, t.power_fg}},
-                                                            {"5V", {t.power_bg, t.power_fg}},
-                                                            {"Y", {t.tile, t.dim}},
-                                                            {"W", {t.tile, t.dim}}};
-        if (focus_gpio == 14) cells[2].second = highlight_style();
-        if (focus_gpio == 15) cells[3].second = highlight_style();
-        draw_grove(root, false, cells);
-    }
-
     // ----------------------------------------------------------------- pins
     void build_pins(lv_obj_t* root) {
         const auto& t = theme();
-        strip(root, gpio());
-        const lv_font_t* f = t.font;
-        const int lh = line_height(f);
-        box(root, 6, 52, 292, 1, t.border);
-        text(root, 9, 42, "PIN", t.dim, t.small);
-        text(root, 30, 42, "GPIO", t.dim, t.small);
-        text(root, 62, 42, "MODE", t.dim, t.small);
-        text(root, 96, 42, marked_.empty() ? "BEHAVIOUR" : "BEHAVIOUR   (" + std::to_string(marked_.size()) + " marked)",
-             marked_.empty() ? t.dim : t.pwm, t.small);
-        text(root, 262, 42, "LVL", t.dim, t.small);
         const auto& gpios = hw::user_gpios();
         auto& engine = engine::PinEngine::instance();
         auto& gpio_hw = hw::Gpio::instance();
-        for (size_t i = 0; i < gpios.size(); ++i) {
-            const int g = gpios[i];
-            const int y = 54 + static_cast<int>(i) * 11;
-            const bool on = static_cast<int>(i) == selected_;
+        const int count = static_cast<int>(gpios.size());
+        constexpr int kVisible = 4;
+        pins_top_ = clamp_scroll(selected_, pins_top_, kVisible, count);
+        const int top = kContentY + 1;
+        for (int row = 0; row < kVisible && pins_top_ + row < count; ++row) {
+            const int i = pins_top_ + row;
+            const int g = gpios[static_cast<size_t>(i)];
+            const int y = top + row * 25;
+            const bool on = i == selected_;
             const auto* pin = hw::header_pin_for_gpio(g);
             const engine::PinSetup& d = core::pin_draft(ctx_.settings, g);
             const bool running = engine.active(g);
             const auto status = engine.status(g);
             const std::string reason = reserved_reason(g);
-            if (on) {
-                box(root, 6, y, 292, 11, t.accent, kNone, 3);
-            }
-            const uint32_t fg = on ? t.accent_fg : t.text;
+            card(root, 8, y, 276, 23, on, 6);
             if (marked_.count(g)) {
-                box(root, 1, y + 2, 4, 7, t.pwm, kNone, 1);
+                box(root, 8, y + 3, 3, 17, t.pwm, kNone, 2);
             }
-            text(root, 9, y + (11 - lh) / 2, pin ? std::to_string(pin->number) : "-", fg, f);
-            text(root, 30, y + (11 - lh) / 2, hw::gpio_name(g), fg, f);
+            // Header number chip.
+            box(root, 15, y + 3, 20, 17, on ? t.accent : t.btn, kNone, 4);
+            text_mid(root, 15, y + 3, 17, pin ? std::to_string(pin->number) : "-", on ? t.accent_fg : t.text, t.mono,
+                     20, LV_TEXT_ALIGN_CENTER);
+            text_mid(root, 40, y, 23, hw::gpio_name(g), t.text, t.strong);
             const std::string mode = running || d.behaviour != Behaviour::Free ? mode_chip(d) : "--";
             uint32_t chip_bg = kNone;
             if (mode == "OUT") chip_bg = t.out;
             if (mode == "IN") chip_bg = t.in;
             if (mode == "PWM") chip_bg = t.pwm;
             if (chip_bg != kNone) {
-                chip(root, 62, y + 1, mode, chip_bg, 0x000000, t.small, 2, 9);
+                chip(root, 76, y + 5, mode, chip_bg, t.accent_fg, t.mono_s, 4, 14, 32, 4);
             } else {
-                text(root, 64, y + (11 - lh) / 2, "--", on ? t.accent_fg : t.muted, f);
+                text_mid(root, 76, y, 23, "—", t.dim, t.value, 32, LV_TEXT_ALIGN_CENTER);
             }
             std::string behaviour = reason.empty() ? behaviour_summary(d) : reason;
             if (reason.empty() && d.behaviour == Behaviour::Free && pin && pin->alt[0]) {
-                behaviour = std::string("free (") + pin->alt + ")";
+                behaviour = std::string("free · ") + pin->alt;
             }
             if (!status.error.empty()) {
                 behaviour = "! " + status.error;
             }
-            text(root, 96, y + (11 - lh) / 2, (running ? LV_SYMBOL_PLAY " " : "") + behaviour,
-                 on ? t.accent_fg : (running ? t.text : t.dim), f, 162);
+            if (running && d.behaviour == Behaviour::Input) {
+                behaviour += " · " + std::to_string(status.edges % 10000) + " edges";
+            }
+            text_dots(root, 114, y + (23 - line_height(t.value)) / 2, (running ? "▶ " : "") + behaviour,
+                      running ? t.text : t.soft, t.value, 140);
             const int level = gpio_hw.claimed(g) ? gpio_hw.read(g) : -1;
-            if (level >= 0) {
-                chip(root, 262, y + 1, level ? "HI" : "LO", level ? t.out : t.field, level ? 0x000000 : t.text,
-                     t.small, 2, 9, 16);
-            } else {
-                text(root, 264, y + (11 - lh) / 2, "-", on ? t.accent_fg : t.muted, f);
-            }
-            if (d.behaviour == Behaviour::Input && running) {
-                text(root, 280, y + (11 - lh) / 2, std::to_string(status.edges % 1000), on ? t.accent_fg : t.muted,
-                     t.small);
-            }
+            text_mid(root, 256, y, 23, level < 0 ? "–" : (level ? "HI" : "LO"), level > 0 ? t.out : t.accent, t.mono,
+                     24, LV_TEXT_ALIGN_CENTER);
         }
+        scroll_bar(root, 290, top, 98, pins_top_, kVisible, count);
     }
 
     void apply_current() {
@@ -640,158 +639,158 @@ private:
         ctx_.save();
     }
 
-    static std::vector<lv_point_precise_t> square(int x0, int w, int hi, int lo, int period, int duty_pct,
-                                                  bool start_high = true) {
-        std::vector<lv_point_precise_t> pts;
-        int x = 0;
-        const int a = start_high ? hi : lo;
-        const int b = start_high ? lo : hi;
-        pts.push_back({x0, b});
-        while (x < w) {
-            const int on = std::min(x + period * duty_pct / 100, w);
-            pts.push_back({x0 + x, b});
-            pts.push_back({x0 + x, a});
-            pts.push_back({x0 + on, a});
-            pts.push_back({x0 + on, b});
-            x += std::max(period, 2);
-            pts.push_back({x0 + std::min(x, w), b});
-        }
-        return pts;
-    }
-
     void draw_wave(lv_obj_t* root, int x, int y, int w) {
         const auto& t = theme();
         const auto& d = draft();
         const int hi = y + 2;
-        const int lo = y + 11;
+        const int lo = y + 20;
         std::vector<lv_point_precise_t> out;
         std::vector<lv_point_precise_t> src;
-        const int shi = y - 10;
-        const int slo = y - 4;
+        auto P = [](int px, int py) { return lv_point_precise_t{static_cast<float>(px), static_cast<float>(py)}; };
+        const int shi = y - 1;
+        const int slo = y + 7;
         switch (d.behaviour) {
             case Behaviour::Free:
-            case Behaviour::Input:
                 break;
+            case Behaviour::Input: {
+                const auto status = engine::PinEngine::instance().status(d.gpio);
+                const int level = status.active ? status.level : -1;
+                if (level >= 0) {
+                    out = {P(x, level ? hi : lo), P(x + w, level ? hi : lo)};
+                }
+                break;
+            }
             case Behaviour::Steady:
-                out = {{x, d.level ? hi : lo}, {x + w, d.level ? hi : lo}};
+                out = {P(x, d.level ? hi : lo), P(x + w, d.level ? hi : lo)};
                 break;
             case Behaviour::Blink:
-                out = square(x, w, hi, lo, 40, d.duty, d.level != 0);
+                out = square_wave(x, w, hi, lo, 43, d.duty, d.level != 0);
                 break;
             case Behaviour::Pwm:
-                out = square(x, w, hi, lo, 12, d.pwm_duty);
+                out = square_wave(x, w, hi, lo, 16, d.pwm_duty);
                 break;
             case Behaviour::Pulse: {
                 const int a = d.level ? hi : lo;
                 const int b = d.level ? lo : hi;
-                out = {{x, b}, {x + 30, b}, {x + 30, a}, {x + 70, a}, {x + 70, b}};
+                out = {P(x, b), P(x + 40, b), P(x + 40, a), P(x + 90, a), P(x + 90, b)};
                 if (d.pulse_repeat) {
-                    out.push_back({x + 120, b});
-                    out.push_back({x + 120, a});
-                    out.push_back({x + 160, a});
-                    out.push_back({x + 160, b});
+                    out.insert(out.end(), {P(x + 170, b), P(x + 170, a), P(x + 220, a), P(x + 220, b)});
                 }
-                out.push_back({x + w, b});
+                out.push_back(P(x + w, b));
                 break;
             }
             case Behaviour::Follow: {
-                src = {{x, shi}, {x + 40, shi}, {x + 40, slo}, {x + 96, slo}, {x + 96, shi}, {x + 130, shi},
-                       {x + 130, slo}, {x + w, slo}};
+                src = {P(x, shi), P(x + 60, shi), P(x + 60, slo), P(x + 150, slo), P(x + 150, shi), P(x + 210, shi),
+                       P(x + 210, slo), P(x + w, slo)};
                 const int dl = std::min<int>(static_cast<int>(d.delay_ms / 20), 20);
-                auto lvl = [&](bool src_high) { return (src_high != d.invert) ? hi : lo; };
-                out = {{x, lvl(true)},        {x + 40 + dl, lvl(true)}, {x + 40 + dl, lvl(false)},
-                       {x + 96 + dl, lvl(false)}, {x + 96 + dl, lvl(true)}, {x + 130 + dl, lvl(true)},
-                       {x + 130 + dl, lvl(false)}, {x + w, lvl(false)}};
+                auto lvl = [&](bool src_high) { return (src_high != d.invert) ? hi + 9 : lo; };
+                out = {P(x, lvl(true)),         P(x + 60 + dl, lvl(true)),  P(x + 60 + dl, lvl(false)),
+                       P(x + 150 + dl, lvl(false)), P(x + 150 + dl, lvl(true)), P(x + 210 + dl, lvl(true)),
+                       P(x + 210 + dl, lvl(false)), P(x + w, lvl(false))};
                 break;
             }
             case Behaviour::OnEdge: {
-                src = {{x, shi}, {x + 60, shi}, {x + 60, slo}, {x + 140, slo}, {x + 140, shi}, {x + w, shi}};
+                src = {P(x, shi), P(x + 80, shi), P(x + 80, slo), P(x + 200, slo), P(x + 200, shi), P(x + w, shi)};
                 const bool fall = d.edge != hw::Edge::Rising;
                 const bool rise = d.edge != hw::Edge::Falling;
-                const int a = d.level ? hi : lo;
-                const int b = d.level ? lo : hi;
-                out = {{x, b}};
+                const int a = d.level ? hi + 9 : lo;
+                const int b = d.level ? lo : hi + 9;
+                out = {P(x, b)};
                 if (fall) {
-                    out.insert(out.end(), {{x + 62, b}, {x + 62, a}, {x + 92, a}, {x + 92, b}});
+                    out.insert(out.end(), {P(x + 82, b), P(x + 82, a), P(x + 122, a), P(x + 122, b)});
                 }
                 if (rise) {
-                    out.insert(out.end(), {{x + 142, b}, {x + 142, a}, {x + 172, a}, {x + 172, b}});
+                    out.insert(out.end(), {P(x + 202, b), P(x + 202, a), P(x + 242, a), P(x + 242, b)});
                 }
-                out.push_back({x + w, b});
+                out.push_back(P(x + w, b));
                 break;
             }
         }
         if (!src.empty()) {
-            polyline(root, src, t.in, 1);
-            text(root, x - 20, shi - 2, "SRC", t.in, t.small);
+            polyline(root, src, t.in, 2);
         }
         if (!out.empty()) {
-            polyline(root, out, t.out, 1);
-            text(root, x - 20, hi, "OUT", t.muted, t.small);
+            polyline(root, out, t.out, 2);
         }
-        box(root, x, lo + 1, w, 1, t.border);
+        box(root, x, lo + 3, w, 1, t.border);
     }
 
     void build_behaviour(lv_obj_t* root) {
         const auto& t = theme();
         auto& d = draft();
-        strip(root, d.gpio, (d.behaviour == Behaviour::Follow || d.behaviour == Behaviour::OnEdge) ? d.source_gpio : -1);
-        breadcrumb(root, "Behaviour");
+        const int top = kContentY + 1;
+        // ‹ Blink ›
+        arrow_button(root, 8, top, 24, 24, true, !editing_param_);
+        arrow_button(root, kScreenW - 8 - 24, top, 24, 24, false, !editing_param_);
+        std::string name = engine::behaviour_name(d.behaviour);
+        for (size_t i = 1; i < name.size(); ++i) {
+            name[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[i])));
+        }
+        if (d.behaviour == Behaviour::OnEdge) name = "On edge";
         const bool running = engine::PinEngine::instance().active(d.gpio);
-        chip(root, 230, 41, running ? "LIVE" : "DRAFT", running ? t.out : t.field, running ? 0x000000 : t.dim, t.small,
-             3, 11);
-        const std::string m = mode_chip(d);
-        chip(root, 262, 41, m, m == "IN" ? t.in : (m == "PWM" ? t.pwm : (m == "--" ? t.field : t.out)),
-             m == "--" ? t.dim : 0x000000, t.small, 3, 11, 36);
-
-        for (int i = 0; i < engine::kBehaviourCount; ++i) {
-            const auto b = static_cast<Behaviour>(i);
-            const int y = 55 + i * 12;
-            const bool on = b == d.behaviour;
-            if (on) {
-                box(root, 6, y, 84, 11, t.accent, kNone, 1);
+        text_mid(root, 36, top, 24, name, t.text, t.big, 248, LV_TEXT_ALIGN_CENTER);
+        if (running) {
+            chip(root, kScreenW - 8 - 24 - 6 - 34, top + 5, "LIVE", t.ok_bg, t.out, t.mono_s, 4, 14, 34);
+        }
+        // Type dots.
+        const int n = engine::kBehaviourCount;
+        const int active = static_cast<int>(d.behaviour);
+        const int dots_w = (n - 1) * 9 + 14;
+        int dx = (kScreenW - dots_w) / 2;
+        for (int i = 0; i < n; ++i) {
+            if (i == active) {
+                box(root, dx, top + 29, 14, 5, t.accent, kNone, 3);
+                dx += 18;
+            } else {
+                box(root, dx, top + 29, 5, 5, t.key_bg, kNone, 3);
+                dx += 9;
             }
-            text(root, 9, y + (11 - line_height(t.font)) / 2, std::to_string(i + 1), on ? t.accent_fg : t.muted, t.font);
-            text(root, 20, y + (11 - line_height(t.font)) / 2, engine::behaviour_name(b), on ? t.accent_fg : t.text,
-                 t.font);
         }
-        box(root, 94, 55, 204, 98, kNone, t.border, 2);
-        text(root, 99, 57, engine::behaviour_title(d.behaviour), t.accent, t.font, 196);
-        auto list = params();
-        focus_ = std::clamp(focus_, 0, std::max(0, static_cast<int>(list.size()) - 1));
-        if (list.empty()) {
-            text(root, 99, 72, "The pin is released (input, no pull).", t.dim, t.small, 196);
-            text(root, 99, 84, "Press 2..8 to pick a behaviour, then A.", t.muted, t.small, 196);
-        } else {
-            draw_form(root, 98, 70, 196, 54, 5, list, focus_, 0, 13);
-        }
-        draw_wave(root, 118, 136, 176);
-        if (!reserved_reason(d.gpio).empty()) {
-            text(root, 99, 141, reserved_reason(d.gpio), t.warn, t.small);
-        }
-    }
 
-    void breadcrumb(lv_obj_t* root, const std::string& page) {
-        const auto& t = theme();
-        int x = 6;
-        text(root, x, 41, "GPIO", t.dim, t.font);
-        x += text_width("GPIO", t.font) + 4;
-        text(root, x, 41, ">", t.muted, t.font);
-        x += 10;
-        const std::string pin = group_label();
-        text(root, x, 41, pin, t.accent, t.font);
-        x += text_width(pin, t.font) + 4;
-        text(root, x, 41, ">", t.muted, t.font);
-        x += 10;
-        text(root, x, 41, page, t.text, t.font);
+        // Parameters in up to three columns.
+        auto list = params();
+        const int cy = top + 38;
+        box(root, 8, cy, 304, 31, t.field, kNone, 7);
+        if (!reserved_reason(d.gpio).empty()) {
+            text_mid(root, 16, cy, 31, reserved_reason(d.gpio), t.warn, t.value, 288);
+        } else if (list.empty()) {
+            text_mid(root, 16, cy, 31, "Released · input, no pull. ‹ › picks a behaviour.", t.dim, t.font, 288);
+        } else {
+            focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
+            const int cols = std::min(3, static_cast<int>(list.size()));
+            param_left_ = clamp_scroll(focus_, param_left_, cols, static_cast<int>(list.size()));
+            const int cw = 304 / cols;
+            for (int c = 0; c < cols; ++c) {
+                const int index = param_left_ + c;
+                const auto& f = list[static_cast<size_t>(index)];
+                const bool on = index == focus_;
+                const int x = 8 + c * cw;
+                std::string value = f.value;
+                if (!f.options.empty() && f.selected >= 0 && f.selected < static_cast<int>(f.options.size())) {
+                    value = f.options[static_cast<size_t>(f.selected)];
+                }
+                if (on && editing_param_) {
+                    box(root, x + 2, cy + 2, cw - 4, 27, t.field_hi, t.accent, 6, 2);
+                    text_mid(root, x + 5, cy + 2, 16, "‹", t.accent, t.value);
+                    text_mid(root, x + cw - 12, cy + 2, 16, "›", t.accent, t.value);
+                }
+                const lv_font_t* vf = text_width(value, t.mono_l) <= cw - 22 ? t.mono_l : t.mono;
+                text(root, x, cy + 1, value, on ? t.accent : t.text, vf, cw, LV_TEXT_ALIGN_CENTER);
+                text(root, x, cy + 17, upper(f.label), on ? t.accent : t.dim, t.label, cw, LV_TEXT_ALIGN_CENTER);
+            }
+            if (static_cast<int>(list.size()) > cols) {
+                scroll_thumb(root, 8 + 4, cy + 29, 296, param_left_, cols, static_cast<int>(list.size()));
+            }
+        }
+        draw_wave(root, 8, cy + 36, 304);
     }
 
     bool behaviour_key(const Key& key) {
         auto& d = draft();
         auto list = params();
         const int count = std::max(1, static_cast<int>(list.size()));
-        if (key.code >= '1' && key.code < '1' + static_cast<uint32_t>(engine::kBehaviourCount)) {
-            d.behaviour = static_cast<Behaviour>(key.code - '1');
+        auto set_type = [&](Behaviour b) {
+            d.behaviour = b;
             if (d.behaviour == Behaviour::Input && d.pull == hw::Bias::Off) {
                 d.pull = hw::Bias::Up;
             }
@@ -799,12 +798,21 @@ private:
                 d.source_gpio = hw::cycle_gpio(d.gpio, 1);
             }
             focus_ = 0;
+            param_left_ = 0;
+            editing_param_ = false;
             live_apply();
+        };
+        if (key.code >= '1' && key.code < '1' + static_cast<uint32_t>(engine::kBehaviourCount)) {
+            set_type(static_cast<Behaviour>(key.code - '1'));
             return true;
         }
         switch (key.code) {
             case kKeyEsc:
-                view_ = View::Pins;
+                if (editing_param_) {
+                    editing_param_ = false;
+                } else {
+                    view_ = View::Pins;
+                }
                 return true;
             case kKeyUp:
                 focus_ = (focus_ - 1 + count) % count;
@@ -813,20 +821,31 @@ private:
                 focus_ = (focus_ + 1) % count;
                 return true;
             case kKeyLeft:
-            case kKeyRight:
-                if (!list.empty() && list[static_cast<size_t>(focus_)].change) {
-                    list[static_cast<size_t>(focus_)].change(key.code == kKeyRight ? 1 : -1);
+            case kKeyRight: {
+                const int dir = key.code == kKeyRight ? 1 : -1;
+                if (editing_param_) {
+                    if (!list.empty() && list[static_cast<size_t>(focus_)].change) {
+                        list[static_cast<size_t>(focus_)].change(dir);
+                    }
+                } else {
+                    set_type(static_cast<Behaviour>((static_cast<int>(d.behaviour) + dir + engine::kBehaviourCount) %
+                                                    engine::kBehaviourCount));
                 }
                 return true;
+            }
             case kKeyEnter:
-                if (!list.empty() && list[static_cast<size_t>(focus_)].activate) {
-                    list[static_cast<size_t>(focus_)].activate();
+                if (!list.empty() && list[static_cast<size_t>(focus_)].change) {
+                    editing_param_ = !editing_param_;
                 } else {
                     apply_current();
                 }
                 return true;
             default:
                 break;
+        }
+        if (key.is('e') && !list.empty() && list[static_cast<size_t>(focus_)].activate) {
+            list[static_cast<size_t>(focus_)].activate();
+            return true;
         }
         return common_key(key);
     }
@@ -835,54 +854,55 @@ private:
     void build_voltage(lv_obj_t* root) {
         const auto& t = theme();
         auto& d = draft();
-        strip(root, d.gpio);
-        breadcrumb(root, "Voltage & drive");
         const bool high = d.level != 0;
-        const lv_font_t* f = t.font;
-        auto row_label = [&](int row, int y, const char* label) {
-            const bool on = focus_ == row;
-            if (on) {
-                box(root, 6, y, 54, 12, t.accent, kNone, 1);
-            }
-            text(root, 8, y + (12 - line_height(f)) / 2, label, on ? t.accent_fg : t.dim, f);
-        };
-        row_label(0, 56, "Level");
-        box(root, 66, 58, 100, 8, t.bar, t.link, 3);
-        box(root, 67, 59, high ? 65 : 1, 6, t.accent, kNone, 2);
-        box(root, 66 + 66, 56, 1, 12, 0xFFFFFF);
-        text(root, 172, 56, high ? "3.3 V" : "0 V", t.accent, f);
-        segments(root, 222, 55, {"HIGH", "LOW"}, high ? 0 : 1, focus_ == 0, 13);
-        text(root, 66, 69, "0 V", t.muted, t.small);
-        text(root, 124, 69, "3.3", t.muted, t.small);
-        text(root, 154, 69, "5 V", t.muted, t.small);
-        text(root, 64, 79, "! 3.3 V max - NOT 5 V tolerant", t.warn, t.small);
-
-        row_label(1, 92, "Drive");
+        const int top = kContentY + 1;
+        // Rows: level, drive, pull, PWM average, then the 3.3 V banner.
+        const int first = focus_ == 3 ? 1 : 0;
         static const std::vector<std::string> drives{"2", "4", "8", "12", "16"};
         const int di = static_cast<int>(std::find(drives.begin(), drives.end(), std::to_string(drive_ma_)) - drives.begin());
-        const int dx = segments(root, 64, 92, drives, di, focus_ == 1);
-        text(root, dx + 3, 92 + (12 - line_height(f)) / 2, "mA", t.text, f);
-        text(root, dx + 20, 94, drive_note_.empty() ? "whole bank G0-27" : drive_note_, t.muted, t.small, 300 - dx - 20);
-
-        row_label(2, 108, "PWM avg");
-        char avg[24];
-        std::snprintf(avg, sizeof(avg), "%d %%", d.pwm_duty);
-        box(root, 64, 108, 12, 12, t.field, t.border);
-        text(root, 64, 108 + (12 - line_height(f)) / 2, "-", t.text, f, 12, LV_TEXT_ALIGN_CENTER);
-        text(root, 78, 108 + (12 - line_height(f)) / 2, avg, t.text, f, 34, LV_TEXT_ALIGN_CENTER);
-        box(root, 112, 108, 12, 12, t.field, t.border);
-        text(root, 112, 108 + (12 - line_height(f)) / 2, "+", t.text, f, 12, LV_TEXT_ALIGN_CENTER);
-        box(root, 132, 111, 60, 6, t.bar, t.pwm);
-        box(root, 133, 112, std::max(1, 58 * d.pwm_duty / 100), 4, t.pwm);
-        char volts[24];
-        std::snprintf(volts, sizeof(volts), "~ %.2f V", 3.3 * d.pwm_duty / 100.0);
-        text(root, 198, 108 + (12 - line_height(f)) / 2, volts, t.pwm, f);
-        text(root, 64, 121, "an average, not a real DC level - add an RC filter", t.muted, t.small, 240);
-
-        row_label(3, 134, "Pull");
-        const int px = segments(root, 64, 134, {"UP", "DOWN", "OFF"},
-                                d.pull == hw::Bias::Up ? 0 : (d.pull == hw::Bias::Down ? 1 : 2), focus_ == 3);
-        text(root, px + 6, 136, "internal ~50 kOhm", t.muted, t.small);
+        for (int slot = 0; slot < 4; ++slot) {
+            const int item = first + slot;
+            const int y = top + slot * 25;
+            const bool on = item == focus_;
+            switch (item) {
+                case 0: {
+                    form_label(root, 8, y, 22, "Level", on, 70);
+                    segments(root, 78, y, {"High", "Low"}, high ? 0 : 1, on, 22, t.value, 10);
+                    text_mid(root, 200, y, 22, high ? "3.3 V" : "0 V", t.accent, t.mono_xl, 112, LV_TEXT_ALIGN_RIGHT);
+                    break;
+                }
+                case 1: {
+                    form_label(root, 8, y, 22, "Drive", on, 70);
+                    const int ex = segments(root, 78, y, drives, di, on, 22, t.value, 6);
+                    text_mid(root, ex + 6, y, 22, "mA", t.soft, t.value);
+                    text_dots(root, ex + 30, y + (22 - line_height(t.font)) / 2,
+                              drive_note_.empty() ? "whole bank" : drive_note_, t.dim, t.font, 312 - ex - 30);
+                    break;
+                }
+                case 2: {
+                    form_label(root, 8, y, 22, "Pull", on, 70);
+                    segments(root, 78, y, {"Up", "Down", "Off"},
+                             d.pull == hw::Bias::Up ? 0 : (d.pull == hw::Bias::Down ? 1 : 2), on, 22, t.value, 9);
+                    text_mid(root, 230, y, 22, "≈ 50 kΩ", t.soft, t.value, 82, LV_TEXT_ALIGN_RIGHT);
+                    break;
+                }
+                case 3: {
+                    form_label(root, 8, y, 22, "PWM avg", on, 70);
+                    char avg[24];
+                    std::snprintf(avg, sizeof(avg), "%d %%", d.pwm_duty);
+                    const int ex = stepper(root, 78, y, avg, on, 22, 52, t.mono, t.accent);
+                    char volts[24];
+                    std::snprintf(volts, sizeof(volts), "≈ %.2f V", 3.3 * d.pwm_duty / 100.0);
+                    text_mid(root, ex + 8, y, 22, volts, t.pwm, t.mono);
+                    break;
+                }
+                default: {
+                    box(root, 8, y, 304, 22, t.warn_bg, kNone, 6);
+                    text_mid(root, 16, y, 22, "⚠  3.3 V max · not 5 V tolerant", t.accent, t.value, 290);
+                    break;
+                }
+            }
+        }
     }
 
     bool voltage_key(const Key& key) {
@@ -913,19 +933,21 @@ private:
                     }
                     break;
                 }
-                case 2:
+                case 3:
                     d.pwm_duty = std::clamp(d.pwm_duty + dir * 10, 0, 100);
                     if (d.behaviour == Behaviour::Pwm) {
                         live_apply();
                     }
                     ctx_.save();
                     break;
-                case 3:
-                    d.pull = static_cast<hw::Bias>(dir > 0 ? (d.pull == hw::Bias::Up ? 2 : (d.pull == hw::Bias::Down ? 0 : 1))
-                                                           : (d.pull == hw::Bias::Off ? 2 : (d.pull == hw::Bias::Up ? 0 : 1)));
-                    // order shown: UP DOWN OFF
+                case 2: {
+                    // Shown as Up · Down · Off.
+                    static const hw::Bias order[] = {hw::Bias::Up, hw::Bias::Down, hw::Bias::Off};
+                    int i = d.pull == hw::Bias::Up ? 0 : (d.pull == hw::Bias::Down ? 1 : 2);
+                    d.pull = order[std::clamp(i + dir, 0, 2)];
                     live_apply();
                     break;
+                }
             }
         };
         switch (key.code) {
@@ -1017,64 +1039,67 @@ private:
     void build_scripts(lv_obj_t* root) {
         const auto& t = theme();
         auto& host = engine::ScriptHost::instance();
-        strip(root, -1);
-        text(root, 6, 41, "GPIO", t.dim, t.font);
-        text(root, 6 + text_width("GPIO", t.font) + 4, 41, "> Scripts", t.text, t.font);
-        text(root, 120, 41, core::scripts_dir(), t.muted, t.small, 178);
-
-        box(root, 6, 55, 120, 98, t.code_bg, kNone, 2);
-        const int visible = 8;
-        const int scroll = clamp_scroll(script_sel_, 0, visible, static_cast<int>(scripts_.size()));
-        for (int i = 0; i < visible && scroll + i < static_cast<int>(scripts_.size()); ++i) {
-            const int index = scroll + i;
+        const int top = kContentY + 1;
+        constexpr int kVisible = 3;
+        const int count = static_cast<int>(scripts_.size());
+        scripts_top_ = clamp_scroll(script_sel_, scripts_top_, kVisible, count);
+        for (int i = 0; i < kVisible && scripts_top_ + i < count; ++i) {
+            const int index = scripts_top_ + i;
             const auto& name = scripts_[static_cast<size_t>(index)];
-            const int y = 57 + i * 12;
+            const int y = top + i * 25;
             const bool on = index == script_sel_;
-            if (on) {
-                box(root, 7, y, 118, 11, t.accent, kNone, 1);
-            }
+            card(root, 8, y, 164, 23, on, 6);
             const bool py = name.size() > 3 && name.substr(name.size() - 3) == ".py";
-            chip(root, 9, y + 1, py ? "PY" : "PCS", py ? t.pwm : t.out, 0x000000, t.small, 2, 9, 18);
-            text(root, 30, y + (11 - line_height(t.font)) / 2, name, on ? t.accent_fg : t.text, t.font, 92);
-            if (host.running() && host.name() == name) {
-                text(root, 115, y + (11 - line_height(t.font)) / 2, LV_SYMBOL_PLAY, on ? t.accent_fg : t.out, t.small);
-            }
+            chip(root, 14, y + 4, py ? "PY" : "PCS", py ? t.pwm : t.out, t.accent_fg, t.mono_s, 4, 15, 28, 4);
+            const bool live = host.running() && host.name() == name;
+            text_dots(root, 48, y + (23 - line_height(t.mono)) / 2, name, live ? t.out : t.text, t.mono, 118);
         }
-        if (scripts_.empty()) {
-            text(root, 10, 60, "no scripts - N for new", t.muted, t.small);
+        if (count == 0) {
+            card(root, 8, top, 164, 23, false, 6);
+            text_mid(root, 16, top, 23, "No scripts · N for new", t.dim, t.font);
         }
+        if (count > kVisible) {
+            scroll_thumb(root, 174, top, 72, scripts_top_, kVisible, count);
+        }
+        text_dots(root, 8, top + 78, core::scripts_dir(), t.dim, t.font, 166);
 
-        box(root, 130, 55, 168, 98, kNone, t.border, 2);
+        // Status panel.
+        const int px = 180;
+        const int pw = 132;
+        box(root, px, top, pw, 100, t.field, kNone, 8);
+        text(root, px + 9, top + 7, "STATUS", t.dim, t.label);
         const auto state = host.state();
-        std::string st = "idle";
-        uint32_t color = t.muted;
+        std::string st = "Idle";
+        uint32_t color = t.soft;
         switch (state) {
-            case engine::ScriptState::Running: st = "running"; color = t.out; break;
-            case engine::ScriptState::Finished: st = "finished"; color = t.dim; break;
-            case engine::ScriptState::Failed: st = "error"; color = t.warn; break;
-            case engine::ScriptState::Stopped: st = "stopped"; color = t.muted; break;
+            case engine::ScriptState::Running: st = "Running"; color = t.out; break;
+            case engine::ScriptState::Finished: st = "Finished"; color = t.text; break;
+            case engine::ScriptState::Failed: st = "Error"; color = t.error; break;
+            case engine::ScriptState::Stopped: st = "Stopped"; color = t.soft; break;
             case engine::ScriptState::Idle: break;
         }
-        text(root, 134, 57, "STATUS", t.dim, t.small);
-        text(root, 168, 57, st + (host.name().empty() ? "" : " - " + host.name()), color, t.small, 126);
+        text(root, px + 9, top + 19, st, color, t.big);
+        const std::string shown = host.name().empty() ? (count ? scripts_[static_cast<size_t>(script_sel_)] : "")
+                                                      : host.name();
+        text_dots(root, px + 9, top + 44, shown, t.text, t.mono, pw - 16);
         std::string sub = host.status_line();
         if (state == engine::ScriptState::Running && host.current_line() > 0) {
-            sub = "line " + std::to_string(host.current_line()) + " - tick " + std::to_string(host.ticks());
+            sub = "line " + std::to_string(host.current_line()) + " · tick " + std::to_string(host.ticks());
         }
-        text(root, 134, 67, sub, t.muted, t.small, 160);
-        int px = 134;
-        for (const auto& p : host.pins()) {
-            const uint32_t bg = p.mode == "IN" ? t.in : (p.mode == "PWM" ? t.pwm : t.out);
-            const std::string label = "G" + std::to_string(p.gpio) + (p.level >= 0 ? (p.level ? "^" : "_") : "");
-            const int w = chip(root, px, 78, label, bg, 0x000000, t.small, 2, 9);
-            px += w + 2;
-            if (px > 280) {
-                break;
+        if (state == engine::ScriptState::Running && !host.pins().empty()) {
+            std::string pins;
+            for (const auto& p : host.pins()) {
+                pins += (pins.empty() ? "" : " ") + hw::gpio_name(p.gpio);
             }
+            text_dots(root, px + 9, top + 62, pins, t.soft, t.value, pw - 16);
+        } else {
+            text_dots(root, px + 9, top + 62, sub.empty() ? "R runs it" : sub, t.soft, t.value, pw - 16);
         }
-        const auto log = host.log_tail(6);
-        for (size_t i = 0; i < log.size(); ++i) {
-            text(root, 134, 90 + static_cast<int>(i) * 10, log[i], i + 1 == log.size() ? t.text : t.muted, t.small, 160);
+        const auto log = host.log_tail(1);
+        if (!log.empty()) {
+            text_dots(root, px + 9, top + 80, log.back(), t.dim, t.small, pw - 16);
+        } else if (state == engine::ScriptState::Running && host.current_line() > 0) {
+            text_dots(root, px + 9, top + 80, sub, t.dim, t.small, pw - 16);
         }
     }
 
@@ -1266,40 +1291,37 @@ private:
 
     void build_editor(lv_obj_t* root) {
         const auto& t = theme();
-        const lv_font_t* f = t.small;
-        const int lh = std::max(9, line_height(f) - 1);
-        text(root, 6, 16, editing_ + (modified_ ? " *" : ""), t.accent, t.font, 200);
-        std::string info = "Ln " + std::to_string(row_ + 1) + " Col " + std::to_string(col_ + 1);
-        text(root, 210, 16, info, t.dim, t.small, 104, LV_TEXT_ALIGN_RIGHT);
-
-        const int top_y = 29;
-        const int bottom = 142;
-        const int visible = (bottom - top_y) / lh;
+        const lv_font_t* f = t.mono;
+        const int lh = 16;
+        const int top_y = kContentY + 1;
+        const int visible = 6;
         if (row_ < top_) top_ = row_;
         if (row_ >= top_ + visible) top_ = row_ - visible + 1;
-        box(root, 4, top_y - 1, 312, visible * lh + 2, t.code_bg, kNone, 2);
+        box(root, 8, top_y, 304, visible * lh + 4, t.code_bg, kNone, 7);
         const int char_w = std::max(1, text_width("0", f));
-        const int text_x = 24;
-        const int max_chars = (314 - text_x) / char_w;
+        const int text_x = 38;
+        const int right = 306;
+        const int max_chars = (right - text_x) / char_w;
         const int hscroll = col_ >= max_chars ? col_ - max_chars + 1 : 0;
-        const int run_line = engine::ScriptHost::instance().running() &&
-                                     engine::ScriptHost::instance().name() == editing_
-                                 ? engine::ScriptHost::instance().current_line()
-                                 : -1;
+        auto& host = engine::ScriptHost::instance();
+        const int run_line = host.running() && host.name() == editing_ ? host.current_line() : -1;
+        lv_obj_t* clip = box(root, 8, top_y + 2, 304, visible * lh, kNone);
         for (int i = 0; i < visible && top_ + i < static_cast<int>(lines_.size()); ++i) {
             const int index = top_ + i;
-            const int y = top_y + i * lh;
+            const int y = i * lh;
             const bool err = !check_.ok && check_.line == index + 1;
-            if (index == row_) {
-                box(root, 5, y, 310, lh, t.field);
+            const bool current = index == row_;
+            if (current || index + 1 == run_line) {
+                box(clip, 0, y, 304, lh, t.field_hi);
+                box(clip, 0, y, 3, lh, index + 1 == run_line ? t.out : t.accent);
             }
             if (err) {
-                box(root, 5, y, 3, lh, t.warn);
+                box(clip, 0, y, 3, lh, t.warn);
             }
-            text(root, 6, y, std::to_string(index + 1), index + 1 == run_line ? t.accent : (err ? t.warn : t.muted), f, 16,
-                 LV_TEXT_ALIGN_RIGHT);
-            std::string line = lines_[static_cast<size_t>(index)];
-            int x = text_x;
+            text_mid(clip, 4, y, lh, std::to_string(index + 1), index + 1 == run_line ? t.out : (err ? t.warn : t.faint),
+                     f, 22, LV_TEXT_ALIGN_RIGHT);
+            const std::string& line = lines_[static_cast<size_t>(index)];
+            int x = text_x - 8;
             int consumed = 0;
             for (const auto& tok : highlight(line)) {
                 std::string piece = tok.text;
@@ -1312,28 +1334,22 @@ private:
                     piece = piece.substr(static_cast<size_t>(hscroll - consumed));
                     consumed = hscroll;
                 }
-                if (x > 314) {
+                if (x > right - 8) {
                     break;
                 }
-                text(root, x, y, piece, tok.color, f);
+                text_mid(clip, x, y, lh, piece, tok.color, f);
                 x += text_width(piece, f);
                 consumed += static_cast<int>(piece.size());
             }
-            if (index == row_) {
+            if (current) {
                 const std::string before =
-                    line.substr(static_cast<size_t>(hscroll), static_cast<size_t>(std::max(0, col_ - hscroll)));
-                const int cx = text_x + text_width(before, f);
-                box(root, cx, y, 1, lh, t.accent);
+                    line.substr(std::min(line.size(), static_cast<size_t>(hscroll)),
+                                static_cast<size_t>(std::max(0, std::min(col_, static_cast<int>(line.size())) - hscroll)));
+                const int cx = text_x - 8 + text_width(before, f);
+                box(clip, cx, y + 1, 2, lh - 2, t.accent);
             }
         }
-        if (!check_.ok) {
-            text(root, 6, 145, "line " + std::to_string(check_.line) + ": " + check_.message, t.warn, t.small, 308);
-        } else if (!is_python()) {
-            text(root, 6, 145, "ok - " + std::to_string(check_.pins.size()) + " pins. Esc saves; run with R in the list",
-                 t.dim, t.small, 308);
-        } else {
-            text(root, 6, 145, "Python 3: from machine import Pin, PWM, I2C, SPI; import utime", t.dim, t.small, 308);
-        }
+        scroll_thumb(root, 309, top_y + 2, visible * lh, top_, visible, static_cast<int>(lines_.size()));
     }
 
     bool editor_key(const Key& key) {
@@ -1441,6 +1457,10 @@ private:
     View view_{View::Pins};
     std::set<int> marked_;
     int selected_{2};
+    int pins_top_{0};
+    int scripts_top_{0};
+    int param_left_{0};
+    bool editing_param_{false};
     int focus_{0};
     int ticks_{0};
     int drive_ma_{0};

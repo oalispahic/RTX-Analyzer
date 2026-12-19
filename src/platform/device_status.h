@@ -19,6 +19,7 @@ struct DeviceStatus {
     bool battery_present{false};
     bool battery_charging{false};
     int32_t battery_percent{-1};
+    int32_t battery_mv{-1};
 };
 
 DeviceStatus read_device_status();

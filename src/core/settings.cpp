@@ -127,8 +127,14 @@ bool load_settings(const std::string& path, Settings& s, std::string& error) {
     auto has = [&](const std::string& key) { return kv.count(key) != 0; };
 
     // [application] dark_mode is kept from the template config for compatibility.
-    if (has("application.theme")) {
-        s.theme = get("application.theme") == "phosphor" ? ThemeId::Phosphor : ThemeId::Turbo;
+    // Configs written before the Modern redesign (no ui_version) switch to Modern.
+    if (has("application.theme") && has("application.ui_version")) {
+        const std::string theme = get("application.theme");
+        s.theme = theme == "phosphor" ? ThemeId::Phosphor : (theme == "turbo" ? ThemeId::Turbo : ThemeId::Modern);
+    }
+    if (has("application.text_size")) {
+        const std::string size = get("application.text_size");
+        s.text_size = size == "S" ? 0 : (size == "L" ? 2 : 1);
     }
     if (has("application.grove_side")) {
         s.grove_left = get("application.grove_side") == "left";
@@ -236,7 +242,10 @@ bool save_settings(const std::string& path, const Settings& s, std::string& erro
     std::ostringstream out;
     out << "# RTX Analyzer settings (written by the app)\n";
     out << "[application]\n";
-    out << "theme=" << (s.theme == ThemeId::Phosphor ? "phosphor" : "turbo") << "\n";
+    out << "ui_version=2\n";
+    out << "theme="
+        << (s.theme == ThemeId::Phosphor ? "phosphor" : (s.theme == ThemeId::Turbo ? "turbo" : "modern")) << "\n";
+    out << "text_size=" << (s.text_size == 0 ? "S" : (s.text_size == 2 ? "L" : "M")) << "\n";
     out << "grove_side=" << (s.grove_left ? "left" : "right") << "\n";
     out << "drive_grove_mux=" << yes(s.drive_grove_mux) << "\n";
     out << "simulate=" << yes(s.simulate) << "\n";

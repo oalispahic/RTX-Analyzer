@@ -37,55 +37,56 @@ public:
 
     void on_leave() override { close_bus(); }
 
-    void build(lv_obj_t* root) override {
-        const auto& c = ctx_.settings.i2c;
-        const bool grove = c.port == hw::I2cPort::Grove;
-        const int sda = c.port == hw::I2cPort::Soft ? c.sda_gpio : hw::kI2cSdaGpio;
-        const int scl = c.port == hw::I2cPort::Soft ? c.scl_gpio : hw::kI2cSclGpio;
-        if (grove) {
-            text(root, 0, 23, "EXT 14P header not used (Grove, G4 HIGH)", theme().muted, theme().small, kScreenW,
-                 LV_TEXT_ALIGN_CENTER);
-        } else {
-            draw_pin_strip(root, [&](int number) {
-                const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];
-                if (pin.gpio == sda || pin.gpio == scl) {
-                    return highlight_style();
-                }
-                return usage_style(number);
-            });
-        }
-        draw_grove(root, ctx_.settings.grove_left, grove_cells(grove ? "i2c" : "", grove));
+    std::string title() const override {
         switch (view_) {
-            case View::Scan:
-                build_scan(root);
-                break;
-            case View::Setup:
-                build_setup(root);
-                break;
-            case View::Access:
-                build_access(root);
-                break;
+            case View::Scan: return "I2C scan";
+            case View::Setup: return "I2C setup";
+            case View::Access: return "0x" + hex_byte(static_cast<unsigned>(cursor_));
+        }
+        return "I2C";
+    }
+    std::string subtitle() const override {
+        const auto& c = ctx_.settings.i2c;
+        const std::string bus = c.port == hw::I2cPort::Soft
+                                    ? "soft " + hw::gpio_name(c.sda_gpio) + "/" + hw::gpio_name(c.scl_gpio)
+                                    : (c.device.rfind("/dev/", 0) == 0 ? c.device.substr(5) : c.device);
+        if (view_ == View::Access) {
+            return found_.count(cursor_) ? hw::i2c_guess(static_cast<uint8_t>(cursor_)) : "read · write";
+        }
+        if (!scanned_) {
+            return bus;
+        }
+        return bus + " · " + std::to_string(found_.size()) + " device" + (found_.size() == 1 ? "" : "s");
+    }
+    uint32_t pad_color(int number) const override {
+        const auto& c = ctx_.settings.i2c;
+        if (c.port == hw::I2cPort::Header) {
+            return pads_with(number, {8, 10});
+        }
+        if (c.port == hw::I2cPort::Soft) {
+            const int g = hw::ext_header()[static_cast<size_t>(number - 1)].gpio;
+            if (g == c.sda_gpio || g == c.scl_gpio) return theme().accent;
+        }
+        return usage_color(number);
+    }
+    PinMapMode pin_map_mode() const override { return PinMapMode::I2c; }
+
+    void build(lv_obj_t* root) override {
+        switch (view_) {
+            case View::Scan: build_scan(root); break;
+            case View::Setup: build_setup(root); break;
+            case View::Access: build_access(root); break;
         }
     }
 
     std::vector<Hint> hints() const override {
         switch (view_) {
             case View::Scan:
-                return {{"R", "rescan"},
-                        {LV_SYMBOL_NEW_LINE, "read/write", true},
-                        {"S", "setup"},
-                        {"Esc", "home"}};
+                return {{"↑↓", "Device"}, {"↵", "Read", true}, {"R", "Rescan"}, {"S", "Setup"}, {"Esc", "Home"}};
             case View::Setup:
-                return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                        {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                        {"R", "scan", true},
-                        {"Esc", "back"}};
+                return {{"↑↓", "Row"}, {"‹ ›", "Change"}, {"R", "Scan", true}, {"Esc", "Back"}};
             case View::Access:
-                return {{LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                        {LV_SYMBOL_NEW_LINE, "edit/run", true},
-                        {"R", "read"},
-                        {"W", "write"},
-                        {"Esc", "back"}};
+                return {{"↑↓", "Row"}, {"‹ ›", "Change"}, {"R", "Read", true}, {"W", "Write"}, {"Esc", "Back"}};
         }
         return {};
     }
@@ -165,93 +166,92 @@ private:
         return address == 0x10 || address == 0x32 || address == 0x34 || address == 0x4F || address == 0x68;
     }
 
+    std::vector<int> devices() const { return std::vector<int>(found_.begin(), found_.end()); }
+
     void build_scan(lv_obj_t* root) {
         const auto& t = theme();
-        const lv_font_t* f = t.small;
-        const int left = ctx_.settings.grove_left ? 20 : 4;
-        const int gx = left + 16;
-        constexpr int kCellW = 12;
-        constexpr int kCellH = 10;
-        const int gy = 41;
-        const int lh = line_height(f);
-        for (int c = 0; c < 16; ++c) {
-            text(root, gx + c * kCellW, gy, hex_byte(static_cast<unsigned>(c)).substr(1), t.muted, f, kCellW,
-                 LV_TEXT_ALIGN_CENTER);
+        const auto list = devices();
+        const int count = static_cast<int>(list.size());
+        const int top = kContentY + 1;
+        if (count == 0) {
+            card(root, 8, top, 186, 100, false, 8);
+            text(root, 18, top + 12, status_.empty() ? "No devices" : "Bus error", t.text, t.strong);
+            text(root, 18, top + 34, status_.empty() ? "Nothing answered on the bus." : status_, t.dim, t.font, 168);
+            text(root, 18, top + 74, "R to rescan · S for setup", t.dim, t.font, 168);
         }
-        for (int r = 0; r < 8; ++r) {
-            const int y = gy + 10 + r * kCellH;
-            text(root, left, y + (kCellH - lh) / 2, hex_byte(static_cast<unsigned>(r * 16)), t.muted, f);
-            for (int c = 0; c < 16; ++c) {
-                const int address = r * 16 + c;
-                const int x = gx + c * kCellW;
-                const bool valid = address >= 0x03 && address <= 0x77;
-                const bool found = found_.count(address) != 0;
-                const bool on = address == cursor_;
-                uint32_t bg = kNone;
-                uint32_t fg = t.muted;
-                std::string label = valid ? "--" : "";
-                if (found) {
-                    label = hex_byte(static_cast<unsigned>(address));
-                    bg = internal(address) ? t.link : t.out;
-                    fg = 0x000000;
-                }
-                if (on) {
-                    bg = t.accent;
-                    fg = t.accent_fg;
-                    if (!found && valid) {
-                        label = hex_byte(static_cast<unsigned>(address));
-                    }
-                }
-                if (bg != kNone) {
-                    box(root, x, y, kCellW - 1, kCellH - 1, bg, kNone, 1);
-                }
-                text(root, x, y + (kCellH - 1 - lh) / 2, label, fg, f, kCellW - 1, LV_TEXT_ALIGN_CENTER);
-            }
+        int sel = 0;
+        for (int i = 0; i < count; ++i) {
+            if (list[static_cast<size_t>(i)] == cursor_) sel = i;
+        }
+        constexpr int kVisible = 4;
+        list_top_ = clamp_scroll(sel, list_top_, kVisible, count);
+        for (int i = 0; i < kVisible && list_top_ + i < count; ++i) {
+            const int index = list_top_ + i;
+            const int a = list[static_cast<size_t>(index)];
+            const bool on = a == cursor_;
+            const int y = top + i * 25;
+            card(root, 8, y, 172, 23, on, 6);
+            text_mid(root, 16, y, 23, "0x" + hex_byte(static_cast<unsigned>(a)), on ? t.accent : t.text, t.mono);
+            const bool in = internal(a);
+            const std::string tag = in ? "INT" : "EXT";
+            const int tw = text_width(tag, t.mono_s) + 8;
+            chip(root, 174 - tw, y + 5, tag, in ? t.link : t.accent, t.accent_fg, t.mono_s, 4, 14);
+            text_dots(root, 58, y + (23 - line_height(t.value)) / 2, short_name(a), t.text, t.value, 174 - tw - 62);
+        }
+        if (count > kVisible) {
+            scroll_bar(root, 184, top, 98, list_top_, kVisible, count);
         }
 
-        const int px = gx + 16 * kCellW + 4;
-        const int pw = (ctx_.settings.grove_left ? 318 : 302) - px;
-        box(root, px, gy, pw, 98, kNone, t.border, 2);
-        text(root, px + 4, gy + 3, "0x" + hex_byte(static_cast<unsigned>(cursor_)), t.accent, t.big);
+        // Detail panel.
+        const int px = 200;
+        const int pw = 112;
+        box(root, px, top, pw, 100, t.field, kNone, 8);
+        text(root, px + 8, top + 6, "0x" + hex_byte(static_cast<unsigned>(cursor_)), t.accent, t.mono_xl);
         const bool found = found_.count(cursor_) != 0;
-        text(root, px + 4, gy + 22, found ? hw::i2c_guess(static_cast<uint8_t>(cursor_)) : "no ACK", t.text, f, pw - 6);
+        text_dots(root, px + 8, top + 31, found ? short_name(cursor_) : "no ACK", t.text, t.value, pw - 14);
         if (found) {
-            chip(root, px + 4, gy + 34, internal(cursor_) ? "internal" : "external", internal(cursor_) ? t.link : t.out,
-                 0x000000, f);
+            const bool in = internal(cursor_);
+            chip(root, px + 8, top + 50, in ? "internal" : "external", in ? t.link : t.accent, t.accent_fg, t.value, 5,
+                 17, 0, 4);
         }
-        text(root, px + 4, gy + 50, "BUS", t.dim, f);
-        text(root, px + 24, gy + 50, ctx_.settings.i2c.port == hw::I2cPort::Soft ? "soft" : ctx_.settings.i2c.device.substr(5),
-             t.text, f, pw - 26);
-        text(root, px + 4, gy + 61, "SPD", t.dim, f);
-        text(root, px + 24, gy + 61,
-             ctx_.settings.i2c.port == hw::I2cPort::Soft ? human_hz(ctx_.settings.i2c.speed_hz) : "kernel", t.text, f);
-        text(root, px + 4, gy + 72, "FND", t.dim, f);
-        text(root, px + 24, gy + 72, std::to_string(found_.size()) + " dev", t.text, f);
         if (!last_result_.empty() && last_address_ == cursor_) {
-            text(root, px + 4, gy + 84, last_result_, t.out, f, pw - 6);
+            text(root, px + 8, top + 72, last_result_, t.out, t.mono_s, pw - 14);
+        } else {
+            text(root, px + 8, top + 70, "Enter to read or write", t.dim, t.font, pw - 14);
+            lv_label_set_long_mode(lv_obj_get_child(root, -1), LV_LABEL_LONG_MODE_WRAP);
         }
+    }
 
-        const bool shared = ctx_.settings.i2c.port != hw::I2cPort::Soft;
-        text(root, left, 143, shared ? "! bus shared with keyboard, IMU, RTC, codec" : status_,
-             shared ? t.warn : t.dim, f, 300);
-        if (shared && !status_.empty()) {
-            text(root, left, 132, status_, t.dim, f, 300);
+    // Device name without the bus notes ("SSD1306 OLED").
+    std::string short_name(int a) const {
+        std::string name = hw::i2c_guess(static_cast<uint8_t>(a));
+        const auto cut = name.find(" (");
+        if (cut != std::string::npos) {
+            name = name.substr(0, cut);
         }
+        return name.empty() ? "device" : name;
+    }
+
+    void step_device(int dir) {
+        const auto list = devices();
+        if (list.empty()) {
+            return;
+        }
+        auto it = std::find(list.begin(), list.end(), cursor_);
+        int i = it == list.end() ? 0 : static_cast<int>(it - list.begin()) + dir;
+        const int n = static_cast<int>(list.size());
+        cursor_ = list[static_cast<size_t>((i % n + n) % n)];
     }
 
     bool scan_key(const Key& key) {
         switch (key.code) {
-            case kKeyLeft:
-                cursor_ = std::max(0x03, cursor_ - 1);
-                return true;
-            case kKeyRight:
-                cursor_ = std::min(0x77, cursor_ + 1);
-                return true;
             case kKeyUp:
-                cursor_ = std::max(0x03, cursor_ - 16);
+            case kKeyLeft:
+                step_device(-1);
                 return true;
             case kKeyDown:
-                cursor_ = std::min(0x77, cursor_ + 16);
+            case kKeyRight:
+                step_device(1);
                 return true;
             case kKeyEnter:
                 view_ = View::Access;
@@ -270,14 +270,7 @@ private:
             return true;
         }
         if (key.is('n')) {
-            // Jump to the next found device.
-            auto it = found_.upper_bound(cursor_);
-            if (it == found_.end()) {
-                it = found_.begin();
-            }
-            if (it != found_.end()) {
-                cursor_ = *it;
-            }
+            step_device(1);
             return true;
         }
         return false;
@@ -287,7 +280,7 @@ private:
         auto& c = ctx_.settings.i2c;
         std::vector<Field> list;
         Field port{"Port"};
-        port.options = {"EXT", "GROVE", "SOFT"};
+        port.options = {"Header", "Grove", "Soft"};
         port.selected = static_cast<int>(c.port);
         port.change = [this, &c](int d) {
             close_bus();
@@ -319,7 +312,7 @@ private:
             };
             list.push_back(speed);
             Field pull{"Pull-ups"};
-            pull.options = {"INTERNAL", "EXTERNAL"};
+            pull.options = {"Internal", "External"};
             pull.selected = c.internal_pullups ? 0 : 1;
             pull.note = "~50k inside";
             pull.change = [this, &c](int) {
@@ -346,7 +339,7 @@ private:
             speed.note = "dtparam=i2c_arm_baudrate";
             list.push_back(speed);
         }
-        Field go{"", "Scan bus " LV_SYMBOL_RIGHT};
+        Field go{"", "Scan bus"};
         go.activate = [this] {
             scan();
             view_ = View::Scan;
@@ -365,22 +358,16 @@ private:
         const auto& t = theme();
         auto list = setup_fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        const int fx = ctx_.settings.grove_left ? 22 : 6;
-        draw_form(root, fx, 42, 292, 56, 7, list, focus_, 0, 14);
+        constexpr int kVisible = 3;
+        setup_scroll_ = clamp_scroll(focus_, setup_scroll_, kVisible, static_cast<int>(list.size()));
+        draw_form(root, 8, kContentY + 1, 302, 72, kVisible, list, focus_, setup_scroll_, 25);
         std::string note;
         switch (ctx_.settings.i2c.port) {
-            case hw::I2cPort::Header:
-                note = "SDA pin 8 (G2)  SCL pin 10 (G3)  GND pin 4";
-                break;
-            case hw::I2cPort::Grove:
-                note = "SDA yellow  SCL white  (G4 HIGH)";
-                break;
-            case hw::I2cPort::Soft:
-                note = "Bit-banged open-drain, any free header GPIOs";
-                break;
+            case hw::I2cPort::Header: note = "SDA 8 · SCL 10 · GND 4 · shared with keyboard"; break;
+            case hw::I2cPort::Grove: note = "SDA yellow · SCL white · G4 high"; break;
+            case hw::I2cPort::Soft: note = "Bit-banged on any free header pins"; break;
         }
-        text(root, fx, 134, note, t.dim, t.small, 292);
-        text(root, fx, 144, status_, t.muted, t.small, 292);
+        text_dots(root, 8, kContentY + 82, note, t.dim, t.font, 302);
     }
 
     std::vector<Field> access_fields() {
@@ -425,10 +412,10 @@ private:
         };
         list.push_back(data);
 
-        Field read{"", "Read " LV_SYMBOL_RIGHT};
+        Field read{"", "Read"};
         read.activate = [this] { do_transfer(false); };
         list.push_back(read);
-        Field write{"", "Write " LV_SYMBOL_RIGHT};
+        Field write{"", "Write"};
         write.activate = [this] { do_transfer(true); };
         list.push_back(write);
         return list;
@@ -438,13 +425,17 @@ private:
         const auto& t = theme();
         auto list = access_fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        const int fx = ctx_.settings.grove_left ? 22 : 6;
-        draw_form(root, fx, 42, 292, 60, 6, list, focus_, 0, 14);
-        const int y = 127;
-        box(root, fx, y, 292, 27, t.code_bg, kNone, 3);
-        for (size_t i = 0; i < results_.size() && i < 2; ++i) {
-            const auto& line = results_[results_.size() - 1 - i];
-            text(root, fx + 4, y + 3 + static_cast<int>(i) * 11, line, i == 0 ? t.text : t.muted, t.small, 284);
+        constexpr int kVisible = 3;
+        access_scroll_ = clamp_scroll(focus_, access_scroll_, kVisible, static_cast<int>(list.size()));
+        draw_form(root, 8, kContentY + 1, 302, 72, kVisible, list, focus_, access_scroll_, 25);
+        const int y = kContentY + 77;
+        box(root, 8, y, 304, 25, t.code_bg, kNone, 6);
+        if (results_.empty()) {
+            text_mid(root, 16, y, 25, "R reads, W writes", t.dim, t.font);
+        } else {
+            const auto& line = results_.back();
+            text_dots(root, 16, y + (25 - line_height(t.mono)) / 2, line,
+                      line.find("ERR") != std::string::npos ? t.error : t.out, t.mono, 290);
         }
     }
 
@@ -538,6 +529,9 @@ private:
     bool scanned_{false};
     int cursor_{0x3C};
     int focus_{0};
+    int list_top_{0};
+    int setup_scroll_{0};
+    int access_scroll_{0};
     std::string status_;
     bool has_reg_{true};
     unsigned reg_{0};

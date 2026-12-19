@@ -23,52 +23,68 @@ public:
 
     void on_leave() override { close_bus(); }
 
+    std::string title() const override {
+        return ctx_.settings.spi.port == hw::SpiPort::Soft ? "Soft SPI" : "SPI0";
+    }
+    std::string subtitle() const override {
+        const auto& c = ctx_.settings.spi;
+        if (c.port == hw::SpiPort::Soft) {
+            return "CS " + hw::gpio_name(c.cs_gpio) + " · max 100 kHz";
+        }
+        const std::string dev = c.device.rfind("/dev/", 0) == 0 ? c.device.substr(5) : c.device;
+        return dev + (c.device.find(".1") != std::string::npos ? " · CS pin 13" : " · CE0");
+    }
+    uint32_t pad_color(int number) const override {
+        const auto& c = ctx_.settings.spi;
+        if (c.port == hw::SpiPort::Soft) {
+            const int g = hw::ext_header()[static_cast<size_t>(number - 1)].gpio;
+            if (g >= 0 && (g == c.sclk_gpio || g == c.mosi_gpio || g == c.miso_gpio || g == c.cs_gpio)) {
+                return theme().accent;
+            }
+            return usage_color(number);
+        }
+        return pads_with(number, {7, 9, 11, 13});
+    }
+    PinMapMode pin_map_mode() const override { return PinMapMode::Spi; }
+
     void build(lv_obj_t* root) override {
         const auto& t = theme();
-        const auto& c = ctx_.settings.spi;
-        const bool soft = c.port == hw::SpiPort::Soft;
-        const int clk = soft ? c.sclk_gpio : hw::kSpiSclkGpio;
-        const int mosi = soft ? c.mosi_gpio : hw::kSpiMosiGpio;
-        const int miso = soft ? c.miso_gpio : hw::kSpiMisoGpio;
-        const int cs = soft ? c.cs_gpio : (c.device.find(".0") != std::string::npos ? 8 : hw::kSpiCe1Gpio);
-        draw_pin_strip(root, [&](int number) {
-            const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];
-            if (pin.gpio == clk || pin.gpio == mosi || pin.gpio == miso || pin.gpio == cs) {
-                return highlight_style();
-            }
-            return usage_style(number);
-        });
-        text(root, 289, 17, "no", t.muted, t.small);
-        text(root, 289, 27, "GRV", t.muted, t.small);
-
         auto list = fields();
         focus_ = std::clamp(focus_, 0, static_cast<int>(list.size()) - 1);
-        constexpr int kVisible = 5;
+        constexpr int kVisible = 2;
         scroll_ = clamp_scroll(focus_, scroll_, kVisible, static_cast<int>(list.size()));
-        draw_form(root, 6, 42, 204, 50, kVisible, list, focus_, scroll_, 15);
+        draw_form(root, 8, kContentY + 1, 302, 72, kVisible, list, focus_, scroll_, 25);
 
-        // Timing preview for the selected mode.
-        draw_timing(root, 214, 42);
+        // DATA: TX box → RX box.
+        const int y = kContentY + 51;
+        form_label(root, 8, y, 22, "Data", false, 64);
+        const std::string tx = ctx_.settings.spi_tx.empty() ? "--" : ctx_.settings.spi_tx;
+        const std::string rx = rx_.empty() ? "-- -- -- --" : rx_;
+        const int half = 104;
+        box(root, 80, y, half, 22, t.field, kNone, 5);
+        text_mid(root, 86, y, 22, "TX", t.dim, t.mono);
+        text_dots(root, 86 + text_width("TX ", t.mono), y + (22 - line_height(t.mono)) / 2, tx, t.text, t.mono,
+                  half - 12 - text_width("TX ", t.mono));
+        text_mid(root, 80 + half, y, 22, "→", t.dim, t.value, 24, LV_TEXT_ALIGN_CENTER);
+        box(root, 208, y, half, 22, t.field, kNone, 5);
+        text_mid(root, 214, y, 22, "RX", t.dim, t.mono);
+        text_dots(root, 214 + text_width("RX ", t.mono), y + (22 - line_height(t.mono)) / 2, rx,
+                  rx_.empty() ? t.muted : t.accent, t.mono, half - 12 - text_width("RX ", t.mono));
 
-        const int y = 122;
-        box(root, 6, y, 308, 32, t.code_bg, kNone, 2);
-        text(root, 10, y + 2, "TX", t.accent, t.small);
-        text(root, 28, y + 2, ctx_.settings.spi_tx.empty() ? "(set TX bytes)" : ctx_.settings.spi_tx, t.text, t.small, 282);
-        text(root, 10, y + 12, "RX", t.out, t.small);
-        text(root, 28, y + 12, rx_.empty() ? "--" : rx_, t.out, t.small, 282);
-        text(root, 10, y + 22, status_.empty() ? (soft ? "soft SPI: any free pins, up to ~100 kHz" : "kernel SPI0 "
-                                                                                                         "(dtparam=spi=on)")
-                                               : status_,
-             status_err_ ? t.warn : t.muted, t.small, 300);
+        // Status and the Transfer button.
+        const int by = kContentY + 77;
+        const int bw = text_width("Transfer", t.strong) + 26;
+        std::string note = status_;
+        if (note.empty()) {
+            note = ctx_.settings.spi_tx.rfind("9F", 0) == 0 ? "Sample: read flash ID" : "T edits the TX bytes";
+        }
+        text_dots(root, 8, by + (24 - line_height(t.value)) / 2, note, status_err_ ? t.error : t.soft, t.value,
+                  300 - bw);
+        button(root, kScreenW - 8 - bw, by, bw, 24, "Transfer", ButtonKind::Primary);
     }
 
     std::vector<Hint> hints() const override {
-        return {{LV_SYMBOL_UP LV_SYMBOL_DOWN, "row"},
-                {LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "change"},
-                {"0-3", "mode"},
-                {"T", "edit TX"},
-                {"Spc", "xfer", true},
-                {"Esc", "home"}};
+        return {{"0–3", "Mode"}, {"‹ ›", "Change"}, {"↵", "Transfer", true}, {"T", "TX"}, {"Esc", "Home"}};
     }
 
     bool on_key(const Key& key) override {
@@ -79,8 +95,17 @@ public:
             changed();
             return true;
         }
-        if (key.code == ' ') {
-            transfer();
+        if (key.code == ' ' || key.code == kKeyEnter) {
+            auto& f = list[static_cast<size_t>(focus_)];
+            if (key.code == kKeyEnter && f.activate && !f.change) {
+                f.activate();
+            } else {
+                transfer();
+            }
+            return true;
+        }
+        if (key.is('e') && list[static_cast<size_t>(focus_)].activate) {
+            list[static_cast<size_t>(focus_)].activate();
             return true;
         }
         if (key.is('t')) {
@@ -121,7 +146,7 @@ private:
         auto& c = ctx_.settings.spi;
         std::vector<Field> list;
         Field port{"Bus"};
-        port.options = {"KERNEL", "SOFT"};
+        port.options = {"Kernel", "Soft"};
         port.selected = static_cast<int>(c.port);
         port.change = [this, &c](int) {
             c.port = c.port == hw::SpiPort::Header ? hw::SpiPort::Soft : hw::SpiPort::Header;
@@ -146,7 +171,7 @@ private:
             pin_field("MISO", c.miso_gpio);
             pin_field("CS", c.cs_gpio);
             Field csp{"CS act"};
-            csp.options = {"LOW", "HIGH"};
+            csp.options = {"Low", "High"};
             csp.selected = c.cs_active_high ? 1 : 0;
             csp.change = [this, &c](int) {
                 c.cs_active_high = !c.cs_active_high;
@@ -177,6 +202,7 @@ private:
             c.mode = (c.mode + d + 4) % 4;
             changed();
         };
+        mode.note = "CPOL " + std::to_string((c.mode >> 1) & 1) + " · CPHA " + std::to_string(c.mode & 1);
         list.push_back(mode);
 
         Field clock{"Clock", human_hz(c.speed_hz)};
@@ -214,62 +240,10 @@ private:
             changed();
         };
         list.push_back(bits);
-
-        Field tx{"TX", ctx_.settings.spi_tx};
-        tx.activate = [this] { edit_tx(); };
-        list.push_back(tx);
-
-        Field go{"", "Transfer " LV_SYMBOL_RIGHT};
-        go.activate = [this] { transfer(); };
-        list.push_back(go);
+        // Mode and clock first, as on the design; the bus setup follows.
+        std::stable_partition(list.begin(), list.end(),
+                              [](const Field& f) { return f.label == "Mode" || f.label == "Clock"; });
         return list;
-    }
-
-    void draw_timing(lv_obj_t* root, int x, int y) {
-        const auto& t = theme();
-        const int mode = ctx_.settings.spi.mode;
-        const int cpol = (mode >> 1) & 1;
-        const int cpha = mode & 1;
-        box(root, x, y, 100, 76, kNone, t.border, 2);
-        text(root, x + 4, y + 2, "CPOL " + std::to_string(cpol) + "  CPHA " + std::to_string(cpha), t.dim, t.small);
-        const int bx = x + 6;
-        const int lo = y + 30;
-        const int hi = y + 18;
-        std::vector<lv_point_precise_t> clk;
-        const int idle = cpol ? hi : lo;
-        const int act = cpol ? lo : hi;
-        clk.push_back({bx, idle});
-        clk.push_back({bx + 6, idle});
-        for (int k = 0; k < 4; ++k) {
-            const int sx = bx + 6 + 22 * k;
-            clk.push_back({sx, act});
-            clk.push_back({sx + 11, act});
-            clk.push_back({sx + 11, idle});
-            clk.push_back({sx + 22, idle});
-        }
-        polyline(root, clk, t.link, 1);
-        const int bits[4] = {1, 0, 1, 1};
-        const int dlo = y + 52;
-        const int dhi = y + 40;
-        std::vector<lv_point_precise_t> data;
-        int level = cpha ? dlo : (bits[0] ? dhi : dlo);
-        data.push_back({bx, level});
-        for (int k = 0; k < 4; ++k) {
-            const int edge = cpha ? bx + 6 + 22 * k : (k == 0 ? bx : bx + 17 + 22 * (k - 1));
-            const int next = bits[k] ? dhi : dlo;
-            data.push_back({edge, level});
-            data.push_back({edge, next});
-            level = next;
-        }
-        data.push_back({bx + 92, level});
-        polyline(root, data, t.accent, 1);
-        for (int k = 0; k < 4; ++k) {
-            const int sx = cpha ? bx + 17 + 22 * k : bx + 6 + 22 * k;
-            box(root, sx, y + 14, 1, 42, t.out);
-        }
-        text(root, x + 4, y + 58, "CLK", t.link, t.small);
-        text(root, x + 28, y + 58, "MOSI", t.accent, t.small);
-        text(root, x + 58, y + 58, "sample", t.out, t.small);
     }
 
     void edit_tx() {
