@@ -89,7 +89,8 @@ private:
 // How to reach this device from a laptop, for the on-screen panel.
 struct AttachInfo {
     std::string login;    // "pi@192.168.1.10"; empty when the address is unknown
-    std::string command;  // "rtx_analyzer attach"
+    std::string command;  // "rtx"
+    bool first_time{false};  // `command` is a one-time setup; afterwards it is "rtx"
     bool ssh_off{false};  // nothing listens on port 22
 };
 AttachInfo attach_info();

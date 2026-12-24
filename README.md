@@ -44,11 +44,11 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 
 - **Straight on the device**, if it is online:
   ```sh
-  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.5.0/RTXAnalyzer_1.5.0_rev1_arm64.deb
+  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.5.1/RTXAnalyzer_1.5.1_rev1_arm64.deb
   ```
 - **From your computer over Wi-Fi**, replacing `pi` and the address with your device's user and IP:
   ```sh
-  scp RTXAnalyzer_1.5.0_rev1_arm64.deb pi@192.168.1.10:~
+  scp RTXAnalyzer_1.5.1_rev1_arm64.deb pi@192.168.1.10:~
   ```
 - **On a USB stick or the SD card**, by copying the file across.
 
@@ -57,7 +57,7 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 On the device (in a terminal, or over `ssh`):
 
 ```sh
-sudo apt install ./RTXAnalyzer_1.5.0_rev1_arm64.deb
+sudo apt install ./RTXAnalyzer_1.5.1_rev1_arm64.deb
 ```
 
 `apt` also installs the few libraries it needs (FreeType, libpng, libjpeg) if they are missing. The
@@ -119,9 +119,17 @@ with full-width lines, scrollback, copy and paste, and a real keyboard.
 2. On the laptop, log in and attach:
    ```sh
    ssh pi@192.168.1.10
-   rtx_analyzer attach
+   rtx
    ```
-   or in one go: `ssh -t pi@192.168.1.10 rtx_analyzer attach`
+   or in one go: `ssh -t pi@192.168.1.10 rtx`
+
+**Installed from the SPKG Store?** Store apps run in a sandbox and cannot add commands themselves, so the first time
+the panel shows a longer line. Run it once: it adds `rtx` to `/usr/local/bin` (or `~/.local/bin` without `sudo`) and
+attaches. To paste it instead of typing the path, use this on the device:
+
+```sh
+sh "$(find ~ /opt /var/lib -name rtx-attach 2>/dev/null | head -n 1)"
+```
 
 <p align="center"><img src="screenshot/modern_ssh.png" alt="Open to SSH panel" width="320" /></p>
 
@@ -132,22 +140,22 @@ Several terminals can be attached at once, and the UART terminal counts them (`S
 
 | Command | What it does |
 | --- | --- |
-| `rtx_analyzer attach` | Everything, with a prompt |
-| `rtx_analyzer attach uart gpio` | Only those streams (`uart`, `i2c`, `spi`, `gpio`, `script`) |
-| `rtx_analyzer attach --raw` | A plain serial console, for a Linux shell or U-Boot: every key goes straight through, `Ctrl+]` quits |
-| `rtx_analyzer attach --hex` | UART as a hex dump |
-| `rtx_analyzer attach --log boot.txt` | Also append the output to a file |
-| `ssh pi@192.168.1.10 rtx_analyzer attach -n > boot.txt` | Save straight to a file on the laptop |
+| `rtx` | Everything, with a prompt |
+| `rtx uart gpio` | Only those streams (`uart`, `i2c`, `spi`, `gpio`, `script`) |
+| `rtx --raw` | A plain serial console, for a Linux shell or U-Boot: every key goes straight through, `Ctrl+]` quits |
+| `rtx --hex` | UART as a hex dump |
+| `rtx --log boot.txt` | Also append the output to a file |
+| `ssh pi@192.168.1.10 rtx -n > boot.txt` | Save straight to a file on the laptop |
 
 While attached, `/send AA 55 0D` sends hex bytes, `/hex` and `/time` switch the view, and `/quit` or `Ctrl+C` leaves
-(the app keeps running). `rtx_analyzer attach --help` lists the rest.
+(the app keeps running). `rtx --help` lists the rest.
 
 - The app does the reading, so keep it open, with the UART terminal open for UART data. If you close the app, attached
   terminals wait and pick up again when it is back.
 - Nothing is opened to the network: the app listens on a local Unix socket (`/tmp/rtx-analyzer.sock`), and SSH does the
   rest. Only the app's own user, root and members of `dialout` can attach.
 - If the panel says the SSH server is off, run `sudo systemctl enable --now ssh` on the device once.
-- When the app was installed through spkg, the panel shows a longer command to use instead of `rtx_analyzer attach`.
+- `rtx` is short for `rtx_analyzer attach`.
 
 ## Pages
 

@@ -43,7 +43,8 @@ namespace live {
 namespace {
 
 const char* const kUsage =
-    "Usage: rtx_analyzer attach [options] [uart|i2c|spi|gpio|script ...]\n"
+    "Usage: rtx [options] [uart|i2c|spi|gpio|script ...]\n"
+    "       (short for rtx_analyzer attach)\n"
     "\n"
     "Follows the RTX Analyzer app running on this device. Turn on \"Open to SSH\"\n"
     "there first (Ctrl+O, or Settings). Naming streams shows only those.\n"
@@ -514,7 +515,7 @@ private:
             flush_partial();
             status(payload.empty() ? "attached, no port open yet" : "attached: " + payload);
             if (edit_ && !welcomed_) {
-                status("type to send, /quit or Ctrl+C to leave, attach --help for more");
+                status("type to send, /quit or Ctrl+C to leave, rtx --help for more");
             } else if (o_.raw && changed_ && !welcomed_) {
                 status("raw console, Ctrl+] to leave");
             }
@@ -784,6 +785,8 @@ int run_attach(int argc, char** argv) {
         if (arg == "-h" || arg == "--help") {
             std::fputs(kUsage, stdout);
             return 0;
+        } else if (arg == "attach") {
+            // "rtx attach" works too
         } else if (arg == "-x" || arg == "--hex") {
             o.hex = true;
         } else if (arg == "-r" || arg == "--raw") {

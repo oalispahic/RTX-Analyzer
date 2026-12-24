@@ -474,8 +474,10 @@ void Shell::draw_ssh_panel(lv_obj_t* root) {
     };
     const bool one_line = text_width(attach_info_.command, t.mono_s) <= 288;
     command(30, 37, "1  ON YOUR LAPTOP", "ssh " + (attach_info_.login.empty() ? "<this device>" : attach_info_.login));
-    command(71, one_line ? 37 : 52, "2  THEN, IN THAT SHELL", attach_info_.command);
-    if (attach_info_.ssh_off) {
+    command(71, one_line ? 37 : 52, attach_info_.first_time ? "2  THEN, JUST THIS ONCE" : "2  THEN TYPE", attach_info_.command);
+    if (attach_info_.first_time) {
+        text(root, 10, one_line ? 113 : 127, "It adds a short command: next time type rtx", t.soft, t.small, 300);
+    } else if (attach_info_.ssh_off) {
         text(root, 10, 113, "SSH server is off. Turn it on once with:", t.warn, t.small, 300);
         text(root, 10, 129, "sudo systemctl enable --now ssh", t.warn, t.mono_s, 300);
     } else if (one_line) {
