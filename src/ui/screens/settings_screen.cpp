@@ -8,6 +8,7 @@
 
 #include "clock.h"
 #include "gpio.h"
+#include "live_hub.h"
 #include "pin_engine.h"
 #include "script.h"
 #include "settings.h"
@@ -16,7 +17,7 @@
 #include <algorithm>
 
 #ifndef APP_VERSION
-#define APP_VERSION "1.4.0"
+#define APP_VERSION "1.5.0"
 #endif
 
 namespace ui {
@@ -94,6 +95,14 @@ private:
             set_theme_id(static_cast<core::ThemeId>((static_cast<int>(s.theme) + d + 3) % 3));
         };
         list.push_back(theme_field);
+
+        Field ssh{"SSH"};
+        ssh.options = {"open to laptop", "off"};
+        ssh.is_switch = true;
+        ssh.selected = live::Hub::instance().running() ? 0 : 1;
+        ssh.change = [this](int) { ctx_.shell->set_live_share(!live::Hub::instance().running()); };
+        ssh.activate = [this] { ctx_.shell->open_ssh_panel(); };
+        list.push_back(ssh);
 
         Field sim{"Sim mode"};
         sim.options = {"fake devices, no wiring", "real hardware"};

@@ -6,6 +6,8 @@
 
 #include "script.h"
 
+#include "live_hub.h"
+
 #include "gpio.h"
 #include "pin_engine.h"
 #include "timing.h"
@@ -641,6 +643,7 @@ struct ScriptHost::Impl {
     std::string partial;
 
     void append(const std::string& text) {
+        live::Hub::instance().line(live::Channel::Script, text);
         std::lock_guard<std::mutex> lock(mutex);
         log.push_back(text);
         while (log.size() > 300) {

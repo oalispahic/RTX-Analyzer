@@ -6,6 +6,8 @@
 
 #include "screens.h"
 
+#include "live_hub.h"
+
 #include "board.h"
 #include "spi.h"
 
@@ -296,6 +298,7 @@ private:
             return;
         }
         rx_ = hex_bytes(rx, 64);
+        live::Hub::instance().line(live::Channel::Spi, "TX " + hex_bytes(tx, 4096) + "  RX " + hex_bytes(rx, 4096));
         ++transfers_;
         status_ = "#" + std::to_string(transfers_) + " " + std::to_string(tx.size()) + " bytes via " + bus_->describe();
         status_err_ = false;

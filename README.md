@@ -44,11 +44,11 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 
 - **Straight on the device**, if it is online:
   ```sh
-  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.4.0/RTXAnalyzer_1.4.0_rev1_arm64.deb
+  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.5.0/RTXAnalyzer_1.5.0_rev1_arm64.deb
   ```
 - **From your computer over Wi-Fi**, replacing `pi` and the address with your device's user and IP:
   ```sh
-  scp RTXAnalyzer_1.4.0_rev1_arm64.deb pi@192.168.1.10:~
+  scp RTXAnalyzer_1.5.0_rev1_arm64.deb pi@192.168.1.10:~
   ```
 - **On a USB stick or the SD card**, by copying the file across.
 
@@ -57,7 +57,7 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 On the device (in a terminal, or over `ssh`):
 
 ```sh
-sudo apt install ./RTXAnalyzer_1.4.0_rev1_arm64.deb
+sudo apt install ./RTXAnalyzer_1.5.0_rev1_arm64.deb
 ```
 
 `apt` also installs the few libraries it needs (FreeType, libpng, libjpeg) if they are missing. The
@@ -109,6 +109,46 @@ cpack --preset cp0-cross-deb        # writes dist/RTXAnalyzer_<version>_rev1_arm
 
 Then copy the `.deb` to the device and install it as in step 2.
 
+## Watch from your laptop over SSH
+
+The little screen is fine for a quick look, but you can follow the same live session in a terminal on your laptop,
+with full-width lines, scrollback, copy and paste, and a real keyboard.
+
+1. On the device, press **`Ctrl+O`** on any page ("Open to SSH"). The panel shows your device's address. The setting
+   is remembered, so you only do this once; it is also in Settings → SSH.
+2. On the laptop, log in and attach:
+   ```sh
+   ssh pi@192.168.1.10
+   rtx_analyzer attach
+   ```
+   or in one go: `ssh -t pi@192.168.1.10 rtx_analyzer attach`
+
+<p align="center"><img src="screenshot/modern_ssh.png" alt="Open to SSH panel" width="320" /></p>
+
+You get everything the app reads, each line with its time: **UART** (both directions), **I2C** scans and transfers,
+**SPI** transfers, **GPIO** input edges and **script** output. What arrived shortly before you attached is shown
+first. Whatever you type is sent to the open UART with the line ending set on the device, and shows up on both screens.
+Several terminals can be attached at once, and the UART terminal counts them (`SSH 2`).
+
+| Command | What it does |
+| --- | --- |
+| `rtx_analyzer attach` | Everything, with a prompt |
+| `rtx_analyzer attach uart gpio` | Only those streams (`uart`, `i2c`, `spi`, `gpio`, `script`) |
+| `rtx_analyzer attach --raw` | A plain serial console, for a Linux shell or U-Boot: every key goes straight through, `Ctrl+]` quits |
+| `rtx_analyzer attach --hex` | UART as a hex dump |
+| `rtx_analyzer attach --log boot.txt` | Also append the output to a file |
+| `ssh pi@192.168.1.10 rtx_analyzer attach -n > boot.txt` | Save straight to a file on the laptop |
+
+While attached, `/send AA 55 0D` sends hex bytes, `/hex` and `/time` switch the view, and `/quit` or `Ctrl+C` leaves
+(the app keeps running). `rtx_analyzer attach --help` lists the rest.
+
+- The app does the reading, so keep it open, with the UART terminal open for UART data. If you close the app, attached
+  terminals wait and pick up again when it is back.
+- Nothing is opened to the network: the app listens on a local Unix socket (`/tmp/rtx-analyzer.sock`), and SSH does the
+  rest. Only the app's own user, root and members of `dialout` can attach.
+- If the panel says the SSH server is off, run `sudo systemctl enable --now ssh` on the device once.
+- When the app was installed through spkg, the panel shows a longer command to use instead of `rtx_analyzer attach`.
+
 ## Pages
 
 The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock), WIRE, PWR (power) and SET (settings)**. Home has a
@@ -134,7 +174,7 @@ that pin's page, and releasing `Tab` closes it.
   them, and `Enter` on an empty line jumps back to live. The terminal keeps the last 2000 lines.
 - **Terminal keys:** `Ctrl+D` timestamps, `Ctrl+X` hex view, `Ctrl+E` line ending, `Ctrl+A` text size S/M/L,
   `Ctrl+L` clear. `/` commands still work: `/hex`, `/ascii`, `/hexsend`, `/eol`, `/echo`, `/time`, `/baud N`,
-  `/full` and `/clear`. RX lines are cyan, your TX lines yellow, and lines with `ERR`/`WARN` are tinted.
+  `/full` and `/clear`. `Ctrl+O` opens the session to [SSH](#watch-from-your-laptop-over-ssh). RX lines are cyan, your TX lines yellow, and lines with `ERR`/`WARN` are tinted.
 
 ### I2C
 
@@ -265,6 +305,7 @@ leaves alone; switching the Grove port to I2C only works when `/sys/class/leds/g
 ### Settings
 
 - Theme Modern (default), Turbo+ or Phosphor+
+- SSH: open the live session to a laptop (`Enter` shows how to connect)
 - Text size S / M / L for the terminal
 - Grove side
 - Grove mux auto (G4) or off
@@ -497,7 +538,8 @@ DESTDIR="$PWD/out" cmake --install build/cp0-cross --prefix /
 src/hw/       GPIO (chardev v2), UART (termios2 + soft), I2C (kernel + soft), SPI (spidev + soft), pads, board pinout,
               clock outputs, signal builder player, power.cpp (M5IOE1 5V rails / EXT mode bring-up, UART check)
 src/engine/   pin behaviour engine, .pcs interpreter, Python runner
-src/core/     settings (INI in $SPKG_DATA_DIR/rtx-analyzer.conf)
+src/core/     settings (INI in $SPKG_DATA_DIR/rtx-analyzer.conf), the open UART, live stream server and
+              `attach` client
 src/ui/       themes, drawing helpers, shell (tabs, footer, prompt, toast) and the screens
 src/app/      entry point, display/input setup, desktop simulator frame
 src/platform/ evdev keyboard, screenshots

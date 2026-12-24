@@ -59,6 +59,9 @@ public:
     virtual size_t read(uint8_t* buffer, size_t capacity) = 0;
     virtual bool write(const uint8_t* data, size_t size, std::string& error) = 0;
     virtual std::string describe() const = 0;
+    // Returns early when data arrives, if the link can tell. Safe to call,
+    // like read(), from another thread than write().
+    virtual void wait_readable(int timeout_ms);
 };
 
 std::unique_ptr<SerialLink> make_tty_serial();

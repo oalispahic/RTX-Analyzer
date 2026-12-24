@@ -13,6 +13,9 @@
 #include <algorithm>
 
 namespace ui {
+namespace {
+constexpr uint32_t kCtrlO = 15;  // "Open to SSH"; free of LVGL key codes
+} // namespace
 
 void AppContext::save() {
     std::string error;
@@ -152,6 +155,22 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
     if (pin_map_open_) {
         return pin_map_key(key);
     }
+    if (ssh_panel_open_) {
+        if (!long_press) {
+            if (code == ' ' || code == kKeyEnter) {
+                set_live_share(!live::Hub::instance().running());
+            } else if (code == kKeyEsc || code == kKeyBackspace || code == kCtrlO) {
+                ssh_panel_open_ = false;
+            }
+            dirty_ = true;
+        }
+        return true;
+    }
+    if (code == kCtrlO && !long_press) {
+        open_ssh_panel();
+        set_live_share(true);
+        return true;
+    }
     auto& screen = *screens_[static_cast<size_t>(tab_)];
     if (long_press) {
         if (code == kKeyEsc && tab_ == 0 && exit_armed_) {
@@ -196,6 +215,30 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
         return true;
     }
     return true;
+}
+
+void Shell::open_ssh_panel() {
+    ssh_panel_open_ = true;
+    attach_info_ = live::attach_info();
+    attach_info_at_ = lv_tick_get();
+    dirty_ = true;
+}
+
+bool Shell::set_live_share(bool on) {
+    auto& hub = live::Hub::instance();
+    std::string error;
+    if (!on) {
+        hub.stop();
+    } else if (!hub.start(error)) {
+        toast(error, Tone::Error, 4000);
+    }
+    const bool ok = hub.running() == on;
+    if (ok && ctx_.settings.live_share != on) {
+        ctx_.settings.live_share = on;
+        ctx_.save();
+    }
+    dirty_ = true;
+    return ok;
 }
 
 void Shell::open_pin_map() {
@@ -279,6 +322,18 @@ void Shell::tick() {
             dirty_ = true;
         }
     }
+    if (ssh_panel_open_) {
+        const int clients = live::Hub::instance().clients();
+        if (now - attach_info_at_ > 3000) {  // Wi-Fi may come up while it shows
+            attach_info_ = live::attach_info();
+            attach_info_at_ = now;
+            dirty_ = true;
+        }
+        if (clients != ssh_clients_) {
+            ssh_clients_ = clients;
+            dirty_ = true;
+        }
+    }
     if (!toast_text_.empty() && static_cast<int32_t>(now - toast_until_) >= 0) {
         toast_text_.clear();
         dirty_ = true;
@@ -305,6 +360,12 @@ void Shell::render() {
 
     if (pin_map_open_) {
         draw_pin_map(root_);
+        draw_overlays(root_);
+        return;
+    }
+
+    if (ssh_panel_open_) {
+        draw_ssh_panel(root_);
         draw_overlays(root_);
         return;
     }
@@ -364,6 +425,39 @@ void Shell::draw_overlays(lv_obj_t* root) {
         text_dots(root, 8, kFooterY + (kFooterH - line_height(t.value)) / 2, mark + toast_text_, fg, t.value,
                   kScreenW - 24 - any_w);
     }
+}
+
+void Shell::draw_ssh_panel(lv_obj_t* root) {
+    const auto& t = theme();
+    const bool on = live::Hub::instance().running();
+    const int clients = live::Hub::instance().clients();
+    box(root, 0, 0, kScreenW, 25, t.bar);
+    box(root, 0, 24, kScreenW, 1, t.border);
+    text_mid(root, 8, 0, 24, "Open to SSH", t.text, t.title);
+    toggle(root, kScreenW - 36, 5, on);
+    const std::string state = !on ? "off" : (clients ? std::to_string(clients) + " attached" : "waiting");
+    const int sw = text_width(state, t.sub);
+    text_mid(root, kScreenW - 44 - sw, 0, 24, state, !on ? t.dim : (clients ? t.out : t.link), t.sub);
+
+    // A command card: label, then the command on one or two lines.
+    auto command = [&](int y, int h, const char* label, const std::string& value) {
+        box(root, 8, y, 304, h, t.code_bg, t.border, 6);
+        text(root, 16, y + 4, label, t.dim, t.label);
+        const lv_font_t* f = text_width(value, t.mono) <= 288 ? t.mono : t.mono_s;
+        auto* line = text(root, 16, y + 18, value, on ? t.accent : t.muted, f, 288);
+        lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_WRAP);
+    };
+    const bool one_line = text_width(attach_info_.command, t.mono_s) <= 288;
+    command(30, 37, "1  ON YOUR LAPTOP", "ssh " + (attach_info_.login.empty() ? "<this device>" : attach_info_.login));
+    command(71, one_line ? 37 : 52, "2  THEN, IN THAT SHELL", attach_info_.command);
+    if (attach_info_.ssh_off) {
+        text(root, 10, 113, "SSH server is off. Turn it on once with:", t.warn, t.small, 300);
+        text(root, 10, 129, "sudo systemctl enable --now ssh", t.warn, t.mono_s, 300);
+    } else if (one_line) {
+        text(root, 10, 113, "Shows UART, I2C, SPI, GPIO edges and scripts", t.soft, t.small, 300);
+        text(root, 10, 129, "live. Lines typed there go to the open UART.", t.soft, t.small, 300);
+    }
+    draw_footer(root, {{"Spc", on ? "Turn off" : "Turn on", true}, {"Esc", "Back"}});
 }
 
 void Shell::draw_pin_map(lv_obj_t* root) {

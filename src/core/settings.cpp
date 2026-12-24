@@ -151,6 +151,9 @@ bool load_settings(const std::string& path, Settings& s, std::string& error) {
     if (has("application.release_on_exit")) {
         s.release_on_exit = to_bool(get("application.release_on_exit"));
     }
+    if (has("application.open_to_ssh")) {
+        s.live_share = to_bool(get("application.open_to_ssh"));
+    }
     s.last_script = get("application.last_script", s.last_script);
 
     if (has("uart.port")) {
@@ -255,6 +258,7 @@ bool save_settings(const std::string& path, const Settings& s, std::string& erro
     out << "simulate=" << yes(s.simulate) << "\n";
     out << "gpio_chip=" << s.gpio_chip << "\n";
     out << "release_on_exit=" << yes(s.release_on_exit) << "\n";
+    out << "open_to_ssh=" << yes(s.live_share) << "\n";
     out << "last_script=" << s.last_script << "\n\n";
 
     out << "[uart]\n";

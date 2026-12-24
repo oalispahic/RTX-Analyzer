@@ -10,6 +10,8 @@
 #include "gpio.h"
 #include "serial.h"
 #include "timing.h"
+#include "live_hub.h"
+#include "uart_session.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -109,8 +111,7 @@ public:
             if (scroll_back_ > 0) {
                 return {{"↵", "Live", true}, {"↑↓", "Scroll"}, {"‹ ›", "Page"}, {"^F", "Full"}, {"Esc", "Close"}};
             }
-            return {{"↵", "Send", true}, {"↑↓", "Scroll"}, {"^F", "Full"}, {"^D", "Time"}, {"^X", "Hex"},
-                    {"Esc", "Close"}};
+            return {{"↵", "Send", true}, {"↑↓", ""}, {"^F", "Full"}, {"^O", "SSH"}, {"Esc", "Close"}};
         }
         return {{"↑↓", "Row"}, {"‹ ›", "Change"}, {"↵", "Open", true}, {"Esc", "Home"}};
     }
@@ -120,26 +121,27 @@ public:
     }
 
     void on_tick() override {
-        if (!link_ || !link_->is_open()) {
+        if (!session_.is_open()) {
             return;
         }
-        uint8_t buffer[512];
         bool got_any = false;
-        while (true) {
-            const size_t n = link_->read(buffer, sizeof(buffer));
-            if (n == 0) {
-                break;
-            }
-            got_any = true;
-            rx_bytes_ += n;
-            for (size_t i = 0; i < n; ++i) {
-                pending_.push_back(buffer[i]);
-                if (buffer[i] == '\n' && !ctx_.settings.uart_options.hex_view) {
-                    flush_pending();
-                }
-            }
-            if (pending_.size() >= 64) {
-                flush_pending();
+        for (auto& event : session_.take_events()) {
+            switch (event.kind) {
+                case core::UartSession::Kind::Rx:
+                    got_any = true;
+                    receive(event.data);
+                    break;
+                case core::UartSession::Kind::Tx:  // typed here or in an attached terminal
+                    tx_bytes_ += event.data.size();
+                    last_tx_ = hw::now_ms();
+                    if (ctx_.settings.uart_options.echo) {
+                        flush_pending();
+                        push({event.at_ms, Kind::Tx, event.data});
+                    }
+                    break;
+                case core::UartSession::Kind::Error:
+                    toast("TX: " + std::string(event.data.begin(), event.data.end()), Tone::Error);
+                    break;
             }
         }
         const uint64_t now = hw::now_ms();
@@ -151,14 +153,30 @@ public:
         }
         // Activity lamps go dark after a moment.
         const bool lamps = now - last_rx_ < 250 || now - last_tx_ < 250;
-        if (got_any || dirty_log_ || lamps != lamps_lit_) {
+        const int attached = live::Hub::instance().clients();
+        if (got_any || dirty_log_ || lamps != lamps_lit_ || attached != attached_) {
             lamps_lit_ = lamps;
+            attached_ = attached;
             dirty_log_ = false;
             invalidate();
         }
     }
 
 private:
+    void receive(const std::vector<uint8_t>& data) {
+        rx_bytes_ += data.size();
+        for (uint8_t byte : data) {
+            pending_.push_back(byte);
+            const bool line_done = byte == '\n' && !ctx_.settings.uart_options.hex_view;
+            if (line_done || pending_.size() >= 512) {
+                flush_pending();
+            }
+        }
+        if (pending_.size() >= 64) {
+            flush_pending();
+        }
+    }
+
     // ------------------------------------------------------------------ setup
     std::vector<Field> fields() {
         auto& c = ctx_.settings.uart;
@@ -402,11 +420,10 @@ private:
                 return;
             }
         }
-        link_ = hw::make_serial_for(c, ctx_.simulate);
-        if (!link_->open(c, error)) {
+        session_.set_line_ending(ctx_.settings.uart_options.eol);
+        if (!session_.open(c, ctx_.simulate, error)) {
             status_ = error;
             toast(error, Tone::Error);
-            link_.reset();
             release_grove_mux();
             return;
         }
@@ -417,16 +434,13 @@ private:
         scroll_back_ = 0;
         last_total_ = 0;
         opened_at_ = hw::now_ms();
-        add_info("port open · " + link_->describe() + " · " + std::to_string(c.baud) + " " + hw::serial_format(c));
+        add_info("port open · " + session_.describe() + " · " + std::to_string(c.baud) + " " + hw::serial_format(c));
         toast("UART open", Tone::Good);
     }
 
     void close_link() {
-        if (link_) {
-            flush_pending();
-            link_->close();
-            link_.reset();
-        }
+        flush_pending();
+        session_.close();
         release_grove_mux();
     }
 
@@ -591,10 +605,14 @@ private:
             case hw::SerialPort::Soft: pins = std::to_string(c.tx_gpio) + "·" + std::to_string(c.rx_gpio); break;
             case hw::SerialPort::Usb: break;
         }
-        text_mid(root, x, 0, 24, pins, t.dim, t.mono_s);
-        x += text_width(pins, t.mono_s) + 6;
-        const bool open = link_ && link_->is_open();
-        const std::string state = open ? "open" : "closed";
+        // With terminals attached over SSH the pill counts them, in place of the pins.
+        const int attached = live::Hub::instance().clients();
+        if (!attached) {
+            text_mid(root, x, 0, 24, pins, t.dim, t.mono_s);
+            x += text_width(pins, t.mono_s) + 6;
+        }
+        const bool open = session_.is_open();
+        const std::string state = !open ? "closed" : (attached ? "SSH " + std::to_string(attached) : "open");
         const int pw = text_width(state, t.small) + 16;
         box(root, x, 5, pw, 15, open ? t.ok_bg : t.warn_bg, kNone, 8);
         box(root, x + 5, 10, 5, 5, open ? t.out : t.warn, kNone, 3);
@@ -643,9 +661,9 @@ private:
         box(root, 0, 15, kScreenW, 1, t.border);
         box(root, 2, 1, 13, 13, t.btn, kNone, 3);
         text_mid(root, 2, 1, 13, "‹", t.text, t.value, 13, LV_TEXT_ALIGN_CENTER);
-        const bool open = link_ && link_->is_open();
+        const bool open = session_.is_open();
         box(root, 19, 5, 6, 6, open ? t.out : t.warn, kNone, 3);
-        std::string dev = link_ ? link_->describe() : c.device;
+        std::string dev = open ? session_.describe() : c.device;
         if (dev.rfind("/dev/", 0) == 0) {
             dev = dev.substr(5);
         }
@@ -655,7 +673,9 @@ private:
         text_mid(root, 28, 0, 15, dev, t.text, t.mono_s);
         int x = 28 + text_width(dev, t.mono_s) + 5;
         const bool paused = scroll_back_ > 0;
-        x += chip(root, x, 2, paused ? "PAUSED" : "LIVE", paused ? t.accent : t.out, t.bg, t.mono_s, 3, 12) + 5;
+        const int attached = live::Hub::instance().clients();
+        const std::string live_text = attached ? "SSH " + std::to_string(attached) : "LIVE";
+        x += chip(root, x, 2, paused ? "PAUSED" : live_text, paused ? t.accent : t.out, t.bg, t.mono_s, 3, 12) + 5;
         text_mid(root, x, 0, 15, std::to_string(total_lines_), t.faint, t.mono_s);
 
         // Right side: T  Aa M  ▭  115200 8N1
@@ -769,6 +789,7 @@ private:
                 return true;
             case kCtrlE:
                 o.eol = static_cast<core::LineEnding>((static_cast<int>(o.eol) + 1) % 4);
+                session_.set_line_ending(o.eol);
                 ctx_.save();
                 return true;
             case kCtrlL:
@@ -802,27 +823,12 @@ private:
             }
         } else {
             data.assign(input_.begin(), input_.end());
-            switch (o.eol) {
-                case core::LineEnding::Cr: data.push_back('\r'); break;
-                case core::LineEnding::Lf: data.push_back('\n'); break;
-                case core::LineEnding::CrLf: data.push_back('\r'); data.push_back('\n'); break;
-                case core::LineEnding::None: break;
-            }
-        }
-        if (!link_) {
-            toast("port closed", Tone::Error);
-            return;
+            core::append_line_ending(data, o.eol);
         }
         std::string error;
-        if (!link_->write(data.data(), data.size(), error)) {
+        if (!session_.send(std::move(data), error)) {
             toast("TX: " + error, Tone::Error);
             return;
-        }
-        tx_bytes_ += data.size();
-        last_tx_ = hw::now_ms();
-        if (o.echo) {
-            flush_pending();
-            push({hw::now_ms(), Kind::Tx, data});
         }
         input_.clear();
         scroll_back_ = 0;
@@ -851,6 +857,7 @@ private:
             else if (v == "cr") o.eol = core::LineEnding::Cr;
             else if (v == "lf") o.eol = core::LineEnding::Lf;
             else o.eol = core::LineEnding::CrLf;
+            session_.set_line_ending(o.eol);
         } else if (line.rfind("/baud ", 0) == 0) {
             const uint32_t baud = parse_number(line.substr(6), 0);
             if (baud >= 50) {
@@ -860,7 +867,7 @@ private:
                 view_ = keep;
             }
         } else {
-            add_info("keys: ↑↓ line  ‹ › page  ^F full  ^D time  ^X hex  ^A size  ^E eol  ^L clear");
+            add_info("keys: ↑↓ line  ‹ › page  ^F full  ^D time  ^X hex  ^A size  ^E eol  ^L clear  ^O ssh");
             add_info("cmds: /hex /ascii /clear /time /echo /full /hexsend /eol cr|lf|crlf|none /baud N");
             return;
         }
@@ -874,7 +881,8 @@ private:
     int focus_{0};
     int scroll_{0};
     std::string status_;
-    std::unique_ptr<hw::SerialLink> link_;
+    core::UartSession& session_{core::UartSession::instance()};
+    int attached_{0};
     std::deque<LogEntry> log_;
     std::vector<uint8_t> pending_;
     uint64_t last_rx_{0};
