@@ -8,11 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
-#include <sstream>
 
 #if !defined(_WIN32)
 #include <arpa/inet.h>
@@ -130,14 +126,12 @@ void Hub::accept_client() {}
 void Hub::read_client(Client&) {}
 void Hub::flush_client(Client&) {}
 AttachInfo attach_info() {
-    return {"", "rtx_analyzer attach", false, false};
+    return {};
 }
 
 #else
 
 namespace {
-
-void refresh_sandbox_script();
 
 void set_flags(int fd) {
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
@@ -217,7 +211,6 @@ bool Hub::start(std::string& error) {
     }
     ::chmod(path_.c_str(), mode);
 
-    refresh_sandbox_script();
     running_ = true;
     thread_ = std::thread([this] { loop(); });
     error.clear();
@@ -445,128 +438,10 @@ bool ssh_listening() {
     return !refused;
 }
 
-// Path of a sandboxed file as seen outside the sandbox, from the bind mounts
-// in mountinfo. Returns an empty string when it cannot tell.
-std::string host_path(const std::string& path) {
-    std::ifstream mounts("/proc/self/mountinfo");
-    std::string line;
-    std::string best_root;
-    std::string best_point;
-    while (std::getline(mounts, line)) {
-        std::istringstream fields(line);
-        std::string id, parent, device, root, point;
-        fields >> id >> parent >> device >> root >> point;
-        const bool inside =
-            point == "/" || path == point || path.compare(0, point.size() + 1, point + "/") == 0;
-        if (inside && point.size() >= best_point.size()) {
-            best_root = root;
-            best_point = point;
-        }
-    }
-    if (best_point.empty() || best_root.find('\\') != std::string::npos) {
-        return "";
-    }
-    const std::string rest = path.substr(best_point == "/" ? 0 : best_point.size());
-    return (best_root == "/" ? "" : best_root) + rest;
-}
-
-std::string quoted(const std::string& text) {
-    std::string out = "'";
-    for (char c : text) {
-        out += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    }
-    return out + "'";
-}
-
-// Inside spkg nothing can be put on the PATH. Instead the app keeps a script
-// in its data folder that attaches from outside the sandbox and, the first
-// time, adds the short `rtx` command. `rtx` calls this script, which the app
-// rewrites at every start, so it survives app updates that move the binary.
-const char* const kScriptBody = R"SH(
-short='#!/bin/sh
-# rtx: follow RTX Analyzer from a terminal
-exec sh "'"$data"'/rtx-attach" "$@"'
-
-ours() { [ -f "$1" ] && [ "$(cat "$1")" = "$short" ]; }
-free() { [ ! -e "$1" ] || grep -q '^# rtx: follow RTX Analyzer' "$1" 2>/dev/null; }
-
-add_command() {
-    system=/usr/local/bin/rtx
-    if free "$system"; then
-        if [ -w /usr/local/bin ]; then
-            printf '%s\n' "$short" > "$system" && chmod 755 "$system"
-        elif command -v sudo >/dev/null 2>&1; then
-            if ! sudo -n true 2>/dev/null && [ -t 0 ]; then
-                echo "Adding the short command rtx to /usr/local/bin (asks for your password once)" >&2
-                sudo -v
-            fi
-            printf '%s\n' "$short" | sudo -n sh -c 'cat > "$1" && chmod 755 "$1"' sh "$system" 2>/dev/null
-        fi
-        ours "$system" && return 0
-    fi
-    own="$HOME/.local/bin/rtx"
-    free "$own" && mkdir -p "$HOME/.local/bin" && printf '%s\n' "$short" > "$own" && chmod 755 "$own"
-}
-
-if ! ours /usr/local/bin/rtx && ! ours "$HOME/.local/bin/rtx"; then
-    if add_command; then
-        if ours /usr/local/bin/rtx; then
-            echo "Done. From now on just type: rtx" >&2
-        else
-            echo "Done. From your next login on, just type: rtx" >&2
-        fi
-    fi
-fi
-if ours /usr/local/bin/rtx || ours "$HOME/.local/bin/rtx"; then
-    [ -e "$data/rtx-ready" ] || : > "$data/rtx-ready"
-fi 2>/dev/null
-
-RTX_SOCKET="$data/live.sock" exec "$app" attach "$@"
-)SH";
-
-// Returns the script's path outside the sandbox, empty when it is unknown.
-std::string write_sandbox_script(const std::string& data_dir) {
-    char exe[4096];
-    const auto size = readlink("/proc/self/exe", exe, sizeof(exe));
-    if (size <= 0) {
-        return "";
-    }
-    const std::string host_exe = host_path(std::string(exe, static_cast<size_t>(size)));
-    const std::string host_data = host_path(data_dir);
-    // The path ends up inside double quotes in the `rtx` command.
-    if (host_exe.empty() || host_data.empty() || host_data.find_first_of("\"$`\\'") != std::string::npos) {
-        return "";
-    }
-    const std::string text = "#!/bin/sh\n# Written by RTX Analyzer: follow the live session from a terminal.\ndata=" +
-                             quoted(host_data) + "\napp=" + quoted(host_exe) + "\n" + kScriptBody;
-    const std::string script = data_dir + "/rtx-attach";
-    std::ifstream in(script);
-    const std::string current((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (current != text) {
-        // Replaced in one step: `rtx` may be reading it right now.
-        const std::string fresh = script + ".new";
-        std::ofstream out(fresh, std::ios::trunc);
-        out << text;
-        out.close();
-        if (!out || std::rename(fresh.c_str(), script.c_str()) != 0) {
-            return "";
-        }
-        ::unlink((data_dir + "/attach").c_str());  // 1.5.0 name
-    }
-    return host_data + "/rtx-attach";
-}
-
-void refresh_sandbox_script() {
-    if (const char* data = std::getenv("SPKG_DATA_DIR"); data && data[0] == '/') {
-        write_sandbox_script(data);
-    }
-}
-
 } // namespace
 
 AttachInfo attach_info() {
     AttachInfo info;
-    info.command = "rtx";
     if (std::getenv("RTX_TOUR")) {
         info.login = "pi@192.168.1.10";  // same picture on every machine
         return info;
@@ -575,16 +450,10 @@ AttachInfo attach_info() {
     if (!address.empty()) {
         info.login = login_name() + "@" + address;
     }
-    const char* data = std::getenv("SPKG_DATA_DIR");
-    if (data && data[0] == '/') {
-        const std::string script = write_sandbox_script(data);
-        info.first_time = !script.empty() && ::access((std::string(data) + "/rtx-ready").c_str(), F_OK) != 0;
-        if (info.first_time) {
-            info.command = "sh " + script;
-        }
-        return info;  // the sandbox may hide the network: no SSH check
+    // The spkg sandbox may hide the network: no SSH check there.
+    if (!std::getenv("SPKG_DATA_DIR")) {
+        info.ssh_off = !ssh_listening();
     }
-    info.ssh_off = !ssh_listening();
     return info;
 }
 

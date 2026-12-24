@@ -123,13 +123,10 @@ with full-width lines, scrollback, copy and paste, and a real keyboard.
    ```
    or in one go: `ssh -t pi@192.168.1.10 rtx`
 
-**Installed from the SPKG Store?** Store apps run in a sandbox and cannot add commands themselves, so the first time
-the panel shows a longer line. Run it once: it adds `rtx` to `/usr/local/bin` (or `~/.local/bin` without `sudo`) and
-attaches. To paste it instead of typing the path, use this on the device:
-
-```sh
-sh "$(find ~ /opt /var/lib -name rtx-attach 2>/dev/null | head -n 1)"
-```
+If the shell says `rtx: command not found` after installing from the SPKG Store, update the Store itself, then update
+or reinstall RTX Analyzer: older Stores do not add commands. The `.deb` always installs `rtx`.
+Use one or the other: with both installed, `rtx` belongs to the `.deb` and does not see the Store app
+(`sudo apt remove rtxanalyzer` removes the `.deb`).
 
 <p align="center"><img src="screenshot/modern_ssh.png" alt="Open to SSH panel" width="320" /></p>
 

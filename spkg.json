@@ -10,6 +10,12 @@
     },
     "entrypoint": "bin/rtx_analyzer",
     "icon": "share/APPLaunch/share/images/rtx.png",
+    "commands": {
+        "rtx": {
+            "exec": "bin/rtx_analyzer",
+            "args": ["attach"]
+        }
+    },
     "permissions": [
         "display",
         "input",
