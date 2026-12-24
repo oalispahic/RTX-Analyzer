@@ -103,6 +103,10 @@ std::vector<std::string> list_serial_devices(SerialPort port) {
     return unique;
 }
 
+void SerialLink::wait_readable(int timeout_ms) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(std::min(timeout_ms, 5)));
+}
+
 // ---------------------------------------------------------------------------
 // Kernel tty (hardware UART, USB serial adapters, USB gadget)
 // ---------------------------------------------------------------------------
@@ -250,6 +254,16 @@ public:
     }
 
     std::string describe() const override { return config_.device; }
+
+#if !USE_DESKTOP
+    void wait_readable(int timeout_ms) override {
+        pollfd pfd{fd_, POLLIN, 0};
+        if (poll(&pfd, 1, timeout_ms) > 0 && !(pfd.revents & POLLIN)) {
+            // Unplugged adapter: poll() returns at once, so do not spin.
+            std::this_thread::sleep_for(std::chrono::milliseconds(timeout_ms));
+        }
+    }
+#endif
 
 private:
     int fd_{-1};
@@ -493,6 +507,7 @@ public:
     bool is_open() const override { return open_; }
 
     size_t read(uint8_t* buffer, size_t capacity) override {
+        std::lock_guard<std::mutex> lock(mutex_);
         if (!open_) {
             return 0;
         }
@@ -512,6 +527,7 @@ public:
     }
 
     bool write(const uint8_t* data, size_t size, std::string& error) override {
+        std::lock_guard<std::mutex> lock(mutex_);
         if (!open_) {
             error = "not open";
             return false;
@@ -557,6 +573,7 @@ private:
         }
     }
 
+    std::mutex mutex_;
     SerialConfig config_;
     bool open_{false};
     uint64_t opened_at_{0};

@@ -50,6 +50,7 @@ struct Settings {
     bool simulate{false};        // force simulated hardware
     std::string gpio_chip{"auto"};
     bool release_on_exit{true};
+    bool live_share{false};      // "Open to SSH": serve the live stream to `rtx_analyzer attach`
 
     hw::SerialConfig uart;
     UartOptions uart_options;

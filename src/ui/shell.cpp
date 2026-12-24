@@ -13,6 +13,9 @@
 #include <algorithm>
 
 namespace ui {
+namespace {
+constexpr uint32_t kCtrlO = 15;  // "Open to SSH"; free of LVGL key codes
+} // namespace
 
 void AppContext::save() {
     std::string error;
@@ -152,21 +155,46 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
     if (pin_map_open_) {
         return pin_map_key(key);
     }
+    if (ssh_panel_open_) {
+        if (!long_press) {
+            if (code == ' ' || code == kKeyEnter) {
+                set_live_share(!live::Hub::instance().running());
+            } else if (code == kKeyEsc || code == kKeyBackspace || code == kCtrlO) {
+                ssh_panel_open_ = false;
+                delete_held_ = is_delete(code);  // its auto-repeat must not go back too
+            }
+            dirty_ = true;
+        }
+        return true;
+    }
+    if (code == kCtrlO && !long_press) {
+        open_ssh_panel();
+        set_live_share(true);
+        return true;
+    }
     auto& screen = *screens_[static_cast<size_t>(tab_)];
     if (long_press) {
         if (code == kKeyEsc && tab_ == 0 && exit_armed_) {
             quit_ = true;
         }
-        // Holding Tab shows the pin map of the screen the hold started on.
-        if (code == kKeyTab && !screen.captures_keys()) {
-            show_tab(tab_before_hold_);
+        // Holding Delete shows the pin map (Tab is held by the OS for lock).
+        if (is_delete(code) && back_pending_) {
+            back_pending_ = false;
             open_pin_map();
         }
         return true;
     }
     if (!screen.captures_keys()) {
+        if (is_delete(code)) {
+            // Delete acts on release so a hold can open the pin map instead.
+            // Auto-repeat presses while it is held are ignored.
+            if (!delete_held_) {
+                delete_held_ = true;
+                back_pending_ = true;
+            }
+            return true;
+        }
         if (code == kKeyTab) {
-            tab_before_hold_ = tab_;
             show_tab(tab_ + 1);
             return true;
         }
@@ -175,6 +203,12 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
             return true;
         }
     }
+    return run_key(key);
+}
+
+bool Shell::run_key(const Key& key) {
+    const uint32_t code = key.code;
+    auto& screen = *screens_[static_cast<size_t>(tab_)];
     if (screen.on_key(key)) {
         dirty_ = true;
         return true;
@@ -196,6 +230,30 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
         return true;
     }
     return true;
+}
+
+void Shell::open_ssh_panel() {
+    ssh_panel_open_ = true;
+    attach_info_ = live::attach_info();
+    attach_info_at_ = lv_tick_get();
+    dirty_ = true;
+}
+
+bool Shell::set_live_share(bool on) {
+    auto& hub = live::Hub::instance();
+    std::string error;
+    if (!on) {
+        hub.stop();
+    } else if (!hub.start(error)) {
+        toast(error, Tone::Error, 4000);
+    }
+    const bool ok = hub.running() == on;
+    if (ok && ctx_.settings.live_share != on) {
+        ctx_.settings.live_share = on;
+        ctx_.save();
+    }
+    dirty_ = true;
+    return ok;
 }
 
 void Shell::open_pin_map() {
@@ -224,6 +282,10 @@ bool Shell::pin_map_key(const Key& key) {
         case kKeyEsc:
         case kKeyTab:
         case kKeyBackspace:
+        case kKeyDelete:
+            if (is_delete(key.code) && delete_held_) {
+                return true;  // auto-repeat of the hold that opened the map
+            }
             pin_map_open_ = false;
             return true;
         case kKeyLeft:
@@ -263,9 +325,15 @@ void Shell::handle_release(uint32_t key) {
     if (key == kKeyEsc && exit_armed_) {
         exit_armed_ = false;
     }
-    if (key == kKeyTab && pin_map_open_) {
-        pin_map_open_ = false;
-        dirty_ = true;
+    if (is_delete(key)) {
+        delete_held_ = false;
+        if (pin_map_open_) {
+            pin_map_open_ = false;
+            dirty_ = true;
+        } else if (back_pending_) {
+            back_pending_ = false;
+            run_key(Key{key, false});
+        }
     }
 }
 
@@ -276,6 +344,18 @@ void Shell::tick() {
         engine::ScriptHost::instance().poll();
         screens_[static_cast<size_t>(tab_)]->on_tick();
         if (pin_map_open_ && ++pin_map_ticks_ % 10 == 0) {
+            dirty_ = true;
+        }
+    }
+    if (ssh_panel_open_) {
+        const int clients = live::Hub::instance().clients();
+        if (now - attach_info_at_ > 3000) {  // Wi-Fi may come up while it shows
+            attach_info_ = live::attach_info();
+            attach_info_at_ = now;
+            dirty_ = true;
+        }
+        if (clients != ssh_clients_) {
+            ssh_clients_ = clients;
             dirty_ = true;
         }
     }
@@ -305,6 +385,12 @@ void Shell::render() {
 
     if (pin_map_open_) {
         draw_pin_map(root_);
+        draw_overlays(root_);
+        return;
+    }
+
+    if (ssh_panel_open_) {
+        draw_ssh_panel(root_);
         draw_overlays(root_);
         return;
     }
@@ -366,6 +452,39 @@ void Shell::draw_overlays(lv_obj_t* root) {
     }
 }
 
+void Shell::draw_ssh_panel(lv_obj_t* root) {
+    const auto& t = theme();
+    const bool on = live::Hub::instance().running();
+    const int clients = live::Hub::instance().clients();
+    box(root, 0, 0, kScreenW, 25, t.bar);
+    box(root, 0, 24, kScreenW, 1, t.border);
+    text_mid(root, 8, 0, 24, "Open to SSH", t.text, t.title);
+    toggle(root, kScreenW - 36, 5, on);
+    const std::string state = !on ? "off" : (clients ? std::to_string(clients) + " attached" : "waiting");
+    const int sw = text_width(state, t.sub);
+    text_mid(root, kScreenW - 44 - sw, 0, 24, state, !on ? t.dim : (clients ? t.out : t.link), t.sub);
+
+    // A command card: label, then the command on one or two lines.
+    auto command = [&](int y, int h, const char* label, const std::string& value) {
+        box(root, 8, y, 304, h, t.code_bg, t.border, 6);
+        text(root, 16, y + 4, label, t.dim, t.label);
+        const lv_font_t* f = text_width(value, t.mono) <= 288 ? t.mono : t.mono_s;
+        auto* line = text(root, 16, y + 18, value, on ? t.accent : t.muted, f, 288);
+        lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_WRAP);
+    };
+    const bool one_line = text_width(attach_info_.command, t.mono_s) <= 288;
+    command(30, 37, "1  ON YOUR LAPTOP", "ssh " + (attach_info_.login.empty() ? "<this device>" : attach_info_.login));
+    command(71, one_line ? 37 : 52, "2  THEN, IN THAT SHELL", attach_info_.command);
+    if (attach_info_.ssh_off) {
+        text(root, 10, 113, "SSH server is off. Turn it on once with:", t.warn, t.small, 300);
+        text(root, 10, 129, "sudo systemctl enable --now ssh", t.warn, t.mono_s, 300);
+    } else if (one_line) {
+        text(root, 10, 113, "Shows UART, I2C, SPI, GPIO edges and scripts", t.soft, t.small, 300);
+        text(root, 10, 129, "live. Lines typed there go to the open UART.", t.soft, t.small, 300);
+    }
+    draw_footer(root, {{"Spc", on ? "Turn off" : "Turn on", true}, {"Esc", "Back"}});
+}
+
 void Shell::draw_pin_map(lv_obj_t* root) {
     const auto& t = theme();
     static const char* names[] = {"GPIO", "UART", "I2C", "SPI"};
@@ -382,17 +501,22 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     arrow_button(root, x, 4, 15, 16, false, false);
     const int rw = text_width("release to close", t.sub);
     text_mid(root, kScreenW - 8 - rw, 0, 24, "release to close", t.dim, t.sub);
-    chip(root, kScreenW - 8 - rw - 6 - (text_width("TAB", t.tab) + 8), 5, "TAB", t.accent, t.accent_fg, t.tab, 4, 14);
+    chip(root, kScreenW - 8 - rw - 6 - (text_width("DEL", t.tab) + 8), 5, "DEL", t.accent, t.accent_fg, t.tab, 4, 14);
 
-    text(root, 12, 28, "TOP HEADER · ODD", t.dim, t.label);
-    text(root, 214, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
-    text(root, 282, 28, "GRV", t.dim, t.label, 30, LV_TEXT_ALIGN_CENTER);
+    // The Grove port sits on its own side of the device (Settings → Grove
+    // side), as a column of GND, 5V and its two signal pins.
+    const bool grove_left = ctx_.settings.grove_left;
+    const int gx = grove_left ? 6 : kScreenW - 6 - 28;
+    const int hx = grove_left ? 43 : 8;
+    text(root, hx + 4, 28, "TOP HEADER · ODD", t.dim, t.label);
+    text(root, hx + 206, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
+    text(root, gx - 2, 28, "GRV", t.dim, t.label, 32, LV_TEXT_ALIGN_CENTER);
 
     const auto& order = hw::ext_header_display_order();
     for (int i = 0; i < 14; ++i) {
         const int number = order[static_cast<size_t>(i)];
         const auto cell = pin_map_cell(ctx_, pin_map_mode_, number);
-        const int cx = 8 + (i % 7) * 39;
+        const int cx = hx + (i % 7) * 39;
         const int cy = 41 + (i / 7) * 46;
         const bool on = i == pin_map_cursor_;
         uint32_t bg = t.field;
@@ -414,21 +538,20 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     }
     for (int i = 0; i < 4; ++i) {
         const auto cell = grove_cell(ctx_, pin_map_mode_, i);
-        const int cy = 41 + (i / 2) * 46 + (i % 2) * 23;
+        const int cy = 41 + i * 23;
         uint32_t bg = t.bg;
         uint32_t bd = t.border;
         uint32_t fg = t.text;
-        if (cell.state == PinCellState::Free || cell.state == PinCellState::InUse) {
-            bg = t.ok_bg;
-            bd = t.out;
-            fg = t.out;
-        } else if (cell.state == PinCellState::NotInMode) {
-            bg = t.field;
-            bd = kNone;
-            fg = t.muted;
+        switch (cell.state) {
+            case PinCellState::InUse: bg = t.accent; bd = kNone; fg = t.accent_fg; break;
+            case PinCellState::Free: bg = t.ok_bg; bd = t.out; fg = t.out; break;
+            case PinCellState::NotInMode: bg = t.field; bd = kNone; fg = t.muted; break;
+            case PinCellState::Locked: bg = 0x2A2350; bd = 0x5A4A8A; fg = 0xC9B8F0; break;
+            case PinCellState::Power: break;
         }
-        box(root, 282, cy, 30, 20, bg, bd, 4);
-        text_mid(root, 282, cy, 20, cell.big, fg, t.label, 30, LV_TEXT_ALIGN_CENTER);
+        box(root, gx, cy, 28, 20, bg, bd, 4);
+        const lv_font_t* gf = text_width(cell.big, t.label) > 26 ? t.small : t.label;
+        text_mid(root, gx, cy, 20, cell.big, fg, gf, 28, LV_TEXT_ALIGN_CENTER);
     }
 
     const int number = order[static_cast<size_t>(pin_map_cursor_)];
@@ -436,7 +559,7 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     const int cw = text_width("Change", t.value) + 22;
     text_dots(root, 8, 134 + (14 - line_height(t.value)) / 2, cell.info, t.text, t.value, kScreenW - 24 - cw);
     key_cap(root, kScreenW - 8 - cw, 134, "↵", true);
-    text_mid(root, kScreenW - 8 - cw + 18, 134, 14, "Change", t.accent, t.value);
+    text_mid(root, kScreenW - 8 - cw + 21, 134, 14, "Change", t.accent, t.value);
 
     // Legend.
     box(root, 0, 150, kScreenW, 20, t.bar);

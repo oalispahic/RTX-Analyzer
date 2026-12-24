@@ -12,6 +12,7 @@
 #include "power.h"
 #include "gpio.h"
 #include "linux_input.h"
+#include "live_hub.h"
 #include "logger.h"
 #include "pin_engine.h"
 #include "screenshot_service.h"
@@ -138,6 +139,8 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         {"home", 0, {}},
         {"uart_setup", 1, {}},
         {"uart_term", -1, {'o', 'h', 'e', 'l', 'p', kKeyEnter, 'l', 'e', 'd', ' ', 'o', 'n', kKeyEnter}},
+        {"ssh", -1, {15}},
+        {"", -1, {kKeyEsc}},
         {"uart_term_scroll", -1, {kKeyUp, kKeyUp, kKeyUp}},
         {"uart_console", -1, {6, kKeyEnd}},
         {"uart_console_scroll", -1, {kKeyUp, kKeyUp, kKeyUp, kKeyUp}},
@@ -180,6 +183,7 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
     const std::vector<std::pair<core::ThemeId, const char*>> themes = {
         {core::ThemeId::Modern, "modern_"}, {core::ThemeId::Turbo, "turbo_"}, {core::ThemeId::Phosphor, "phosphor_"}};
     const char* only = std::getenv("RTX_TOUR_THEME");
+    const bool was_shared = ctx.settings.live_share;  // the tour turns it on
     for (const auto& [id, prefix] : themes) {
         if (only && std::string(only) + "_" != prefix) {
             continue;
@@ -203,7 +207,7 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
                 pump(60);
             }
             if (step.hold_tab) {
-                shell.inject_hold(ui::kKeyTab);
+                shell.inject_hold(ui::kKeyBackspace);
                 pump(60);
             }
             if (!step.name[0]) {
@@ -224,6 +228,7 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
         hw::ClockOut::instance().stop();
         hw::SignalOut::instance().stop();
     }
+    ctx.settings.live_share = was_shared;
 }
 
 } // namespace
@@ -231,6 +236,7 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
 int Application::run() {
     logger::Logger::init();
     logger::Logger::set_tag("rtx");
+    live::Hub::instance();  // first, so it outlives everything that publishes
 
     lv_init();
 
@@ -296,6 +302,10 @@ int Application::run() {
 
     ui::Shell shell(ctx);
     shell.start();
+    if (ctx.settings.live_share && !live::Hub::instance().start(error)) {
+        LOG_WARN("Open to SSH: {}", error);
+        shell.toast("Open to SSH: " + error, ui::Tone::Error, 4000);
+    }
     platform::set_global_key_listener(global_key_listener, &shell);
     platform::set_key_release_listener(key_release_listener, &shell);
 
@@ -326,6 +336,7 @@ int Application::run() {
     engine::ScriptHost::instance().stop();
     hw::ClockOut::instance().stop();
     hw::SignalOut::instance().stop();
+    live::Hub::instance().stop();
     if (ctx.settings.release_on_exit) {
         engine::PinEngine::instance().stop_all();
         hw::Gpio::instance().release_all();

@@ -7,6 +7,7 @@
 #pragma once
 
 #include "draw.h"
+#include "live_hub.h"
 #include "settings.h"
 
 #include "lvgl.h"
@@ -126,6 +127,10 @@ public:
     bool handle_key(uint32_t key, bool long_press);
     bool pin_map_open() const { return pin_map_open_; }
     void open_pin_map();
+    // "Open to SSH" panel (Ctrl+O anywhere): shares the live session with
+    // `rtx_analyzer attach` and shows how to connect.
+    void open_ssh_panel();
+    bool set_live_share(bool on);
     void handle_release(uint32_t key);
     void tick();
     bool quit_requested() const { return quit_; }
@@ -134,7 +139,7 @@ public:
     // Scripted key presses for headless screenshots (RTX_TOUR).
     void inject(uint32_t key) { handle_key(key, false); handle_release(key); }
     // A key held past the long-press time (no release: the pin map stays up).
-    void inject_hold(uint32_t key) { handle_key(key, false); handle_key(key, true); }
+    void inject_hold(uint32_t key) { handle_key(key, false); handle_key(key, true); delete_held_ = false; }
     void render_now();
 
 private:
@@ -143,6 +148,7 @@ private:
     bool prompt_key(const Key& key);
     bool pin_map_key(const Key& key);
     void draw_pin_map(lv_obj_t* root);
+    void draw_ssh_panel(lv_obj_t* root);
     uint32_t map_arrow_letters(uint32_t code) const;
 
     AppContext& ctx_;
@@ -163,8 +169,16 @@ private:
     bool pin_map_open_{false};
     PinMapMode pin_map_mode_{PinMapMode::Gpio};
     int pin_map_cursor_{2};   // index in display order (odd row 0..6, even row 7..13)
-    int tab_before_hold_{0};
+    bool delete_held_{false};   // Backspace/Delete is down
+    bool back_pending_{false};  // its press waits for release or a hold
+    bool run_key(const Key& key);
+    static bool is_delete(uint32_t code) { return code == kKeyBackspace || code == kKeyDelete; }
     uint32_t pin_map_ticks_{0};  // Tab switches on press; a hold returns here
+
+    bool ssh_panel_open_{false};
+    live::AttachInfo attach_info_;
+    uint32_t attach_info_at_{0};
+    int ssh_clients_{0};
 
     bool prompt_open_{false};
     std::string prompt_title_;

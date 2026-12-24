@@ -6,6 +6,8 @@
 
 #include "screens.h"
 
+#include "live_hub.h"
+
 #include "board.h"
 #include "gpio.h"
 #include "i2c.h"
@@ -157,6 +159,11 @@ private:
         }
         status_ = std::to_string(found_.size()) + " device" + (found_.size() == 1 ? "" : "s") + " on " +
                   bus_->describe();
+        std::string line = status_ + (found_.empty() ? "" : ":");
+        for (int address : found_) {
+            line += " 0x" + hex_byte(static_cast<unsigned>(address));
+        }
+        live::Hub::instance().line(live::Channel::I2c, line);
         if (!found_.empty() && found_.count(cursor_) == 0) {
             cursor_ = *found_.begin();
         }
@@ -474,6 +481,7 @@ private:
             last_result_ = hex_bytes(rx, 6);
             last_address_ = cursor_;
         }
+        live::Hub::instance().line(live::Channel::I2c, line);
         results_.push_back(line);
         if (results_.size() > 20) {
             results_.erase(results_.begin());

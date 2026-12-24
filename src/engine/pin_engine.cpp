@@ -6,6 +6,8 @@
 
 #include "pin_engine.h"
 
+#include "live_hub.h"
+
 #include "timing.h"
 
 #include <algorithm>
@@ -315,6 +317,26 @@ bool PinEngine::toggle_output(int gpio, std::string& error) {
     return apply(current, error);
 }
 
+// Input edges on the live stream, at most kMaxEdgeLines a second: a floating
+// or fast input must not drown everything else. Engine thread only.
+static void publish_edge(int gpio, int level, uint64_t now) {
+    constexpr int kMaxEdgeLines = 100;
+    static uint64_t window = 0;
+    static int lines = 0;
+    if (now - window >= 1000 * kMs) {
+        if (lines > kMaxEdgeLines) {
+            live::Hub::instance().line(live::Channel::Gpio,
+                                       "… " + std::to_string(lines - kMaxEdgeLines) + " more edges");
+        }
+        window = now;
+        lines = 0;
+    }
+    if (++lines <= kMaxEdgeLines) {
+        live::Hub::instance().line(live::Channel::Gpio,
+                                   "G" + std::to_string(gpio) + (level ? " rise 1" : " fall 0"));
+    }
+}
+
 uint64_t PinEngine::step(Running& pin, uint64_t now) {
     auto& gpio = hw::Gpio::instance();
     const auto& s = pin.setup;
@@ -332,6 +354,7 @@ uint64_t PinEngine::step(Running& pin, uint64_t now) {
             const int value = gpio.read(s.gpio);
             if (value >= 0 && pin.last_input >= 0 && value != pin.last_input) {
                 ++pin.edges;
+                publish_edge(s.gpio, value, now);
             }
             pin.last_input = value;
             pin.level = value;
@@ -439,6 +462,7 @@ uint64_t PinEngine::step(Running& pin, uint64_t now) {
                                           (s.edge == hw::Edge::Falling && !rising);
                         if (fire) {
                             ++pin.edges;
+                            publish_edge(s.source_gpio, source, now);
                             set(active);
                             pin.restore_at = now + std::max<uint64_t>(s.action_ms, 1) * kMs;
                         }
