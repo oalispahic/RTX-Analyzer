@@ -168,7 +168,7 @@ private:
 
     bool pin_map_open_{false};
     PinMapMode pin_map_mode_{PinMapMode::Gpio};
-    int pin_map_cursor_{2};   // index in display order (odd row 0..6, even row 7..13)
+    int pin_map_cursor_{2};   // index in display order (even row 0..6, odd row 7..13)
     bool delete_held_{false};   // Backspace/Delete is down
     bool back_pending_{false};  // its press waits for release or a hold
     bool run_key(const Key& key);

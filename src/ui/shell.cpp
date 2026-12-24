@@ -510,8 +510,8 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     const bool grove_left = ctx_.settings.grove_left;
     const int gx = grove_left ? 6 : kScreenW - 6 - 28;
     const int hx = grove_left ? 43 : 8;
-    text(root, hx + 4, 28, "TOP HEADER · ODD", t.dim, t.label);
-    text(root, hx + 206, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
+    text(root, hx + 4, 28, "FRONT VIEW · EVEN", t.dim, t.label);
+    text(root, hx + 206, 28, "ODD ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
     text(root, gx - 2, 28, "GRV", t.dim, t.label, 32, LV_TEXT_ALIGN_CENTER);
 
     const auto& order = hw::ext_header_display_order();
