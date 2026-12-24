@@ -154,9 +154,11 @@ While attached, `/send AA 55 0D` sends hex bytes, `/hex` and `/time` switch the 
 The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock), WIRE, PWR (power) and SET (settings)**. Home has a
 tile for each page; press `1` to `8` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
 to Home. Press `Esc` twice on Home to quit. The header of every page shows a small map of the 14-pin EXT header
-with the pins in use lit. **Hold `Tab`** for the full pin map: every pin with its number, GPIO and role in the
-current mode. `,` and `.` switch the mode (GPIO, UART, I2C, SPI), the arrows move the cursor, `Enter` jumps to
-that pin's page, and releasing `Tab` closes it.
+with the pins in use lit. **Hold `Del` (Backspace)** for the full pin map: every header pin with its number, GPIO
+and role in the current mode, and the Grove port (GND, 5V and its two signals) as a column on the side set in
+Settings. `,` and `.` switch the mode (GPIO, UART, I2C, SPI), the arrows move the cursor, `Enter` jumps to that
+pin's page, and releasing `Del` closes it. A short press of `Del` still goes back. (`Tab` is not used for this
+because holding it locks the device.)
 
 ### UART
 
@@ -499,7 +501,7 @@ first run.
 | `F` / `X` / `Z` / `C` | Up, down, left, right, as printed on the keys (with or without `fn`). In text fields, the editor and the UART terminal they type letters, and `fn` + `F`/`X`/`Z`/`C` are the arrows |
 | `` ` `` | Esc: back. Press it twice on Home to quit |
 | `Tab` / `Shift+Tab` | Next or previous tab, or indent in the editor |
-| Hold `Tab` | Full-screen pin map, closes on release |
+| Hold `Del` | Full-screen pin map with the Grove port, closes on release |
 | `Enter` | Open or activate |
 | `Backspace` | Delete in text fields, otherwise back |
 | Other letters and digits | Page shortcuts, shown in the footer (`Shift` + `F`/`X`/`Z`/`C` types the letter) |

@@ -161,6 +161,7 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
                 set_live_share(!live::Hub::instance().running());
             } else if (code == kKeyEsc || code == kKeyBackspace || code == kCtrlO) {
                 ssh_panel_open_ = false;
+                delete_held_ = is_delete(code);  // its auto-repeat must not go back too
             }
             dirty_ = true;
         }
@@ -176,16 +177,24 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
         if (code == kKeyEsc && tab_ == 0 && exit_armed_) {
             quit_ = true;
         }
-        // Holding Tab shows the pin map of the screen the hold started on.
-        if (code == kKeyTab && !screen.captures_keys()) {
-            show_tab(tab_before_hold_);
+        // Holding Delete shows the pin map (Tab is held by the OS for lock).
+        if (is_delete(code) && back_pending_) {
+            back_pending_ = false;
             open_pin_map();
         }
         return true;
     }
     if (!screen.captures_keys()) {
+        if (is_delete(code)) {
+            // Delete acts on release so a hold can open the pin map instead.
+            // Auto-repeat presses while it is held are ignored.
+            if (!delete_held_) {
+                delete_held_ = true;
+                back_pending_ = true;
+            }
+            return true;
+        }
         if (code == kKeyTab) {
-            tab_before_hold_ = tab_;
             show_tab(tab_ + 1);
             return true;
         }
@@ -194,6 +203,12 @@ bool Shell::handle_key(uint32_t code, bool long_press) {
             return true;
         }
     }
+    return run_key(key);
+}
+
+bool Shell::run_key(const Key& key) {
+    const uint32_t code = key.code;
+    auto& screen = *screens_[static_cast<size_t>(tab_)];
     if (screen.on_key(key)) {
         dirty_ = true;
         return true;
@@ -267,6 +282,10 @@ bool Shell::pin_map_key(const Key& key) {
         case kKeyEsc:
         case kKeyTab:
         case kKeyBackspace:
+        case kKeyDelete:
+            if (is_delete(key.code) && delete_held_) {
+                return true;  // auto-repeat of the hold that opened the map
+            }
             pin_map_open_ = false;
             return true;
         case kKeyLeft:
@@ -306,9 +325,15 @@ void Shell::handle_release(uint32_t key) {
     if (key == kKeyEsc && exit_armed_) {
         exit_armed_ = false;
     }
-    if (key == kKeyTab && pin_map_open_) {
-        pin_map_open_ = false;
-        dirty_ = true;
+    if (is_delete(key)) {
+        delete_held_ = false;
+        if (pin_map_open_) {
+            pin_map_open_ = false;
+            dirty_ = true;
+        } else if (back_pending_) {
+            back_pending_ = false;
+            run_key(Key{key, false});
+        }
     }
 }
 
@@ -476,17 +501,22 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     arrow_button(root, x, 4, 15, 16, false, false);
     const int rw = text_width("release to close", t.sub);
     text_mid(root, kScreenW - 8 - rw, 0, 24, "release to close", t.dim, t.sub);
-    chip(root, kScreenW - 8 - rw - 6 - (text_width("TAB", t.tab) + 8), 5, "TAB", t.accent, t.accent_fg, t.tab, 4, 14);
+    chip(root, kScreenW - 8 - rw - 6 - (text_width("DEL", t.tab) + 8), 5, "DEL", t.accent, t.accent_fg, t.tab, 4, 14);
 
-    text(root, 12, 28, "TOP HEADER · ODD", t.dim, t.label);
-    text(root, 214, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
-    text(root, 282, 28, "GRV", t.dim, t.label, 30, LV_TEXT_ALIGN_CENTER);
+    // The Grove port sits on its own side of the device (Settings → Grove
+    // side), as a column of GND, 5V and its two signal pins.
+    const bool grove_left = ctx_.settings.grove_left;
+    const int gx = grove_left ? 6 : kScreenW - 6 - 28;
+    const int hx = grove_left ? 43 : 8;
+    text(root, hx + 4, 28, "TOP HEADER · ODD", t.dim, t.label);
+    text(root, hx + 206, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
+    text(root, gx - 2, 28, "GRV", t.dim, t.label, 32, LV_TEXT_ALIGN_CENTER);
 
     const auto& order = hw::ext_header_display_order();
     for (int i = 0; i < 14; ++i) {
         const int number = order[static_cast<size_t>(i)];
         const auto cell = pin_map_cell(ctx_, pin_map_mode_, number);
-        const int cx = 8 + (i % 7) * 39;
+        const int cx = hx + (i % 7) * 39;
         const int cy = 41 + (i / 7) * 46;
         const bool on = i == pin_map_cursor_;
         uint32_t bg = t.field;
@@ -508,21 +538,20 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     }
     for (int i = 0; i < 4; ++i) {
         const auto cell = grove_cell(ctx_, pin_map_mode_, i);
-        const int cy = 41 + (i / 2) * 46 + (i % 2) * 23;
+        const int cy = 41 + i * 23;
         uint32_t bg = t.bg;
         uint32_t bd = t.border;
         uint32_t fg = t.text;
-        if (cell.state == PinCellState::Free || cell.state == PinCellState::InUse) {
-            bg = t.ok_bg;
-            bd = t.out;
-            fg = t.out;
-        } else if (cell.state == PinCellState::NotInMode) {
-            bg = t.field;
-            bd = kNone;
-            fg = t.muted;
+        switch (cell.state) {
+            case PinCellState::InUse: bg = t.accent; bd = kNone; fg = t.accent_fg; break;
+            case PinCellState::Free: bg = t.ok_bg; bd = t.out; fg = t.out; break;
+            case PinCellState::NotInMode: bg = t.field; bd = kNone; fg = t.muted; break;
+            case PinCellState::Locked: bg = 0x2A2350; bd = 0x5A4A8A; fg = 0xC9B8F0; break;
+            case PinCellState::Power: break;
         }
-        box(root, 282, cy, 30, 20, bg, bd, 4);
-        text_mid(root, 282, cy, 20, cell.big, fg, t.label, 30, LV_TEXT_ALIGN_CENTER);
+        box(root, gx, cy, 28, 20, bg, bd, 4);
+        const lv_font_t* gf = text_width(cell.big, t.label) > 26 ? t.small : t.label;
+        text_mid(root, gx, cy, 20, cell.big, fg, gf, 28, LV_TEXT_ALIGN_CENTER);
     }
 
     const int number = order[static_cast<size_t>(pin_map_cursor_)];
@@ -530,7 +559,7 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     const int cw = text_width("Change", t.value) + 22;
     text_dots(root, 8, 134 + (14 - line_height(t.value)) / 2, cell.info, t.text, t.value, kScreenW - 24 - cw);
     key_cap(root, kScreenW - 8 - cw, 134, "↵", true);
-    text_mid(root, kScreenW - 8 - cw + 18, 134, 14, "Change", t.accent, t.value);
+    text_mid(root, kScreenW - 8 - cw + 21, 134, 14, "Change", t.accent, t.value);
 
     // Legend.
     box(root, 0, 150, kScreenW, 20, t.bar);

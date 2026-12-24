@@ -207,7 +207,7 @@ void run_tour(ui::Shell& shell, ui::AppContext& ctx, const std::string& dir) {
                 pump(60);
             }
             if (step.hold_tab) {
-                shell.inject_hold(ui::kKeyTab);
+                shell.inject_hold(ui::kKeyBackspace);
                 pump(60);
             }
             if (!step.name[0]) {
