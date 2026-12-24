@@ -25,8 +25,8 @@ lv_obj_t* plain(lv_obj_t* parent) {
     return obj;
 }
 
-// Header pins in display order: odd row (1..13) over even row (2..14).
-constexpr int kPadOrder[14] = {1, 3, 5, 7, 9, 11, 13, 2, 4, 6, 8, 10, 12, 14};
+// Header pins in display order, front view: even row (14..2) over odd row (13..1).
+constexpr int kPadOrder[14] = {14, 12, 10, 8, 6, 4, 2, 13, 11, 9, 7, 5, 3, 1};  // front view, see hw::ext_header_display_order
 
 bool is_power_pin(int number) {
     const auto& pin = hw::ext_header()[static_cast<size_t>(number - 1)];

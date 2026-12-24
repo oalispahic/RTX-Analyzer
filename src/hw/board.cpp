@@ -31,7 +31,9 @@ const std::array<HeaderPin, kHeaderPinCount>& ext_header() {
 }
 
 const std::array<int, kHeaderPinCount>& ext_header_display_order() {
-    static const std::array<int, kHeaderPinCount> order{1, 3, 5, 7, 9, 11, 13, 2, 4, 6, 8, 10, 12, 14};
+    // As seen from the front (screen and keyboard facing you), looking down at
+    // the top edge: the even row is the far one and pin 1 is bottom right.
+    static const std::array<int, kHeaderPinCount> order{14, 12, 10, 8, 6, 4, 2, 13, 11, 9, 7, 5, 3, 1};
     return order;
 }
 

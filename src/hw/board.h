@@ -31,7 +31,7 @@ constexpr int kHeaderPinCount = 14;
 
 const std::array<HeaderPin, kHeaderPinCount>& ext_header();
 
-// Display order of the header: odd row (1,3..13) then even row (2,4..14).
+// Display order of the header as seen from the front: even row (14..2) then odd row (13..1).
 const std::array<int, kHeaderPinCount>& ext_header_display_order();
 
 // Grove HY2.0 side port: GND, 5V, Y, W. Y/W are shared with UART (G14/G15)

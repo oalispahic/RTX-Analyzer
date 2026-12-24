@@ -1,0 +1,3 @@
+#!/bin/sh
+# Short name for the terminal side of RTX Analyzer's "Open to SSH".
+exec /usr/bin/@PROJECT_NAME@ attach "$@"

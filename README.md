@@ -44,11 +44,11 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 
 - **Straight on the device**, if it is online:
   ```sh
-  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.5.0/RTXAnalyzer_1.5.0_rev1_arm64.deb
+  wget https://github.com/oalispahic/RTX-Analyzer/releases/download/v1.5.1/RTXAnalyzer_1.5.1_rev1_arm64.deb
   ```
 - **From your computer over Wi-Fi**, replacing `pi` and the address with your device's user and IP:
   ```sh
-  scp RTXAnalyzer_1.5.0_rev1_arm64.deb pi@192.168.1.10:~
+  scp RTXAnalyzer_1.5.1_rev1_arm64.deb pi@192.168.1.10:~
   ```
 - **On a USB stick or the SD card**, by copying the file across.
 
@@ -57,7 +57,7 @@ Download `RTXAnalyzer_<version>_rev1_arm64.deb` from the
 On the device (in a terminal, or over `ssh`):
 
 ```sh
-sudo apt install ./RTXAnalyzer_1.5.0_rev1_arm64.deb
+sudo apt install ./RTXAnalyzer_1.5.1_rev1_arm64.deb
 ```
 
 `apt` also installs the few libraries it needs (FreeType, libpng, libjpeg) if they are missing. The
@@ -119,9 +119,14 @@ with full-width lines, scrollback, copy and paste, and a real keyboard.
 2. On the laptop, log in and attach:
    ```sh
    ssh pi@192.168.1.10
-   rtx_analyzer attach
+   rtx
    ```
-   or in one go: `ssh -t pi@192.168.1.10 rtx_analyzer attach`
+   or in one go: `ssh -t pi@192.168.1.10 rtx`
+
+If the shell says `rtx: command not found` after installing from the SPKG Store, update the Store itself, then update
+or reinstall RTX Analyzer: older Stores do not add commands. The `.deb` always installs `rtx`.
+Use one or the other: with both installed, `rtx` belongs to the `.deb` and does not see the Store app
+(`sudo apt remove rtxanalyzer` removes the `.deb`).
 
 <p align="center"><img src="screenshot/modern_ssh.png" alt="Open to SSH panel" width="320" /></p>
 
@@ -132,29 +137,29 @@ Several terminals can be attached at once, and the UART terminal counts them (`S
 
 | Command | What it does |
 | --- | --- |
-| `rtx_analyzer attach` | Everything, with a prompt |
-| `rtx_analyzer attach uart gpio` | Only those streams (`uart`, `i2c`, `spi`, `gpio`, `script`) |
-| `rtx_analyzer attach --raw` | A plain serial console, for a Linux shell or U-Boot: every key goes straight through, `Ctrl+]` quits |
-| `rtx_analyzer attach --hex` | UART as a hex dump |
-| `rtx_analyzer attach --log boot.txt` | Also append the output to a file |
-| `ssh pi@192.168.1.10 rtx_analyzer attach -n > boot.txt` | Save straight to a file on the laptop |
+| `rtx` | Everything, with a prompt |
+| `rtx uart gpio` | Only those streams (`uart`, `i2c`, `spi`, `gpio`, `script`) |
+| `rtx --raw` | A plain serial console, for a Linux shell or U-Boot: every key goes straight through, `Ctrl+]` quits |
+| `rtx --hex` | UART as a hex dump |
+| `rtx --log boot.txt` | Also append the output to a file |
+| `ssh pi@192.168.1.10 rtx -n > boot.txt` | Save straight to a file on the laptop |
 
 While attached, `/send AA 55 0D` sends hex bytes, `/hex` and `/time` switch the view, and `/quit` or `Ctrl+C` leaves
-(the app keeps running). `rtx_analyzer attach --help` lists the rest.
+(the app keeps running). `rtx --help` lists the rest.
 
 - The app does the reading, so keep it open, with the UART terminal open for UART data. If you close the app, attached
   terminals wait and pick up again when it is back.
 - Nothing is opened to the network: the app listens on a local Unix socket (`/tmp/rtx-analyzer.sock`), and SSH does the
   rest. Only the app's own user, root and members of `dialout` can attach.
 - If the panel says the SSH server is off, run `sudo systemctl enable --now ssh` on the device once.
-- When the app was installed through spkg, the panel shows a longer command to use instead of `rtx_analyzer attach`.
+- `rtx` is short for `rtx_analyzer attach`.
 
 ## Pages
 
 The tab bar holds **Home, UART, I2C, SPI, GPIO, CLK (clock), WIRE, PWR (power) and SET (settings)**. Home has a
 tile for each page; press `1` to `8` to jump straight to one. `Tab` moves to the next tab, and `Esc` goes back
 to Home. Press `Esc` twice on Home to quit. The header of every page shows a small map of the 14-pin EXT header
-with the pins in use lit. **Hold `Del` (Backspace)** for the full pin map: every header pin with its number, GPIO
+with the pins in use lit. **Hold `Del` (Backspace)** for the full pin map, drawn as you see the header from the front (pin 1 bottom right): every header pin with its number, GPIO
 and role in the current mode, and the Grove port (GND, 5V and its two signals) as a column on the side set in
 Settings. `,` and `.` switch the mode (GPIO, UART, I2C, SPI), the arrows move the cursor, `Enter` jumps to that
 pin's page, and releasing `Del` closes it. A short press of `Del` still goes back. (`Tab` is not used for this

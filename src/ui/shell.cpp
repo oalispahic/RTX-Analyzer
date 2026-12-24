@@ -464,21 +464,18 @@ void Shell::draw_ssh_panel(lv_obj_t* root) {
     const int sw = text_width(state, t.sub);
     text_mid(root, kScreenW - 44 - sw, 0, 24, state, !on ? t.dim : (clients ? t.out : t.link), t.sub);
 
-    // A command card: label, then the command on one or two lines.
-    auto command = [&](int y, int h, const char* label, const std::string& value) {
-        box(root, 8, y, 304, h, t.code_bg, t.border, 6);
+    auto command = [&](int y, const char* label, const std::string& value) {
+        box(root, 8, y, 304, 37, t.code_bg, t.border, 6);
         text(root, 16, y + 4, label, t.dim, t.label);
-        const lv_font_t* f = text_width(value, t.mono) <= 288 ? t.mono : t.mono_s;
-        auto* line = text(root, 16, y + 18, value, on ? t.accent : t.muted, f, 288);
-        lv_label_set_long_mode(line, LV_LABEL_LONG_MODE_WRAP);
+        text(root, 16, y + 18, value, on ? t.accent : t.muted, t.mono, 288);
     };
-    const bool one_line = text_width(attach_info_.command, t.mono_s) <= 288;
-    command(30, 37, "1  ON YOUR LAPTOP", "ssh " + (attach_info_.login.empty() ? "<this device>" : attach_info_.login));
-    command(71, one_line ? 37 : 52, "2  THEN, IN THAT SHELL", attach_info_.command);
+    command(30, "1  ON YOUR LAPTOP", "ssh " + (attach_info_.login.empty() ? "<this device>" : attach_info_.login));
+    // The .deb installs `rtx`; spkg adds it from "commands" in spkg.json.
+    command(71, "2  THEN TYPE", "rtx");
     if (attach_info_.ssh_off) {
         text(root, 10, 113, "SSH server is off. Turn it on once with:", t.warn, t.small, 300);
         text(root, 10, 129, "sudo systemctl enable --now ssh", t.warn, t.mono_s, 300);
-    } else if (one_line) {
+    } else {
         text(root, 10, 113, "Shows UART, I2C, SPI, GPIO edges and scripts", t.soft, t.small, 300);
         text(root, 10, 129, "live. Lines typed there go to the open UART.", t.soft, t.small, 300);
     }
@@ -508,8 +505,8 @@ void Shell::draw_pin_map(lv_obj_t* root) {
     const bool grove_left = ctx_.settings.grove_left;
     const int gx = grove_left ? 6 : kScreenW - 6 - 28;
     const int hx = grove_left ? 43 : 8;
-    text(root, hx + 4, 28, "TOP HEADER · ODD", t.dim, t.label);
-    text(root, hx + 206, 28, "EVEN ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
+    text(root, hx + 4, 28, "FRONT VIEW · EVEN", t.dim, t.label);
+    text(root, hx + 206, 28, "ODD ↓", t.dim, t.label, 60, LV_TEXT_ALIGN_RIGHT);
     text(root, gx - 2, 28, "GRV", t.dim, t.label, 32, LV_TEXT_ALIGN_CENTER);
 
     const auto& order = hw::ext_header_display_order();

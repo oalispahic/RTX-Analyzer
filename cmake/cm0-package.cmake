@@ -34,6 +34,12 @@ install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
+# `rtx`: the short command to follow the app from an SSH session.
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/cmake/templates/rtx.in" "${APP_GENERATED_DIR}/rtx" @ONLY)
+install(PROGRAMS "${APP_GENERATED_DIR}/rtx"
+    DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/rtx-analyzer.conf"
     DESTINATION "/etc"
 )

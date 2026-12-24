@@ -9,8 +9,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
-#include <fstream>
-#include <sstream>
 
 #if !defined(_WIN32)
 #include <arpa/inet.h>
@@ -128,7 +126,7 @@ void Hub::accept_client() {}
 void Hub::read_client(Client&) {}
 void Hub::flush_client(Client&) {}
 AttachInfo attach_info() {
-    return {"", "rtx_analyzer attach", false};
+    return {};
 }
 
 #else
@@ -440,68 +438,10 @@ bool ssh_listening() {
     return !refused;
 }
 
-// Path of a sandboxed file as seen outside the sandbox, from the bind mounts
-// in mountinfo. Returns an empty string when it cannot tell.
-std::string host_path(const std::string& path) {
-    std::ifstream mounts("/proc/self/mountinfo");
-    std::string line;
-    std::string best_root;
-    std::string best_point;
-    while (std::getline(mounts, line)) {
-        std::istringstream fields(line);
-        std::string id, parent, device, root, point;
-        fields >> id >> parent >> device >> root >> point;
-        const bool inside =
-            point == "/" || path == point || path.compare(0, point.size() + 1, point + "/") == 0;
-        if (inside && point.size() >= best_point.size()) {
-            best_root = root;
-            best_point = point;
-        }
-    }
-    if (best_point.empty() || best_root.find('\\') != std::string::npos) {
-        return "";
-    }
-    const std::string rest = path.substr(best_point == "/" ? 0 : best_point.size());
-    return (best_root == "/" ? "" : best_root) + rest;
-}
-
-std::string quoted(const std::string& text) {
-    std::string out = "'";
-    for (char c : text) {
-        out += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    }
-    return out + "'";
-}
-
-// Inside spkg the binary is not on the PATH: leave a small script next to the
-// socket that starts it from outside the sandbox.
-std::string sandbox_command(const std::string& data_dir) {
-    char exe[4096];
-    const auto size = readlink("/proc/self/exe", exe, sizeof(exe));
-    if (size <= 0) {
-        return "";
-    }
-    const std::string host_exe = host_path(std::string(exe, static_cast<size_t>(size)));
-    const std::string host_data = host_path(data_dir);
-    if (host_exe.empty() || host_data.empty()) {
-        return "";
-    }
-    const std::string script = data_dir + "/attach";
-    std::ofstream out(script, std::ios::trunc);
-    out << "#!/bin/sh\n# Written by RTX Analyzer: follow the live session from a terminal.\n"
-        << "RTX_SOCKET=" << quoted(host_data + "/live.sock") << " exec " << quoted(host_exe) << " attach \"$@\"\n";
-    out.close();
-    if (!out) {
-        return "";
-    }
-    return "sh " + host_data + "/attach";
-}
-
 } // namespace
 
 AttachInfo attach_info() {
     AttachInfo info;
-    info.command = "rtx_analyzer attach";
     if (std::getenv("RTX_TOUR")) {
         info.login = "pi@192.168.1.10";  // same picture on every machine
         return info;
@@ -510,15 +450,10 @@ AttachInfo attach_info() {
     if (!address.empty()) {
         info.login = login_name() + "@" + address;
     }
-    const char* data = std::getenv("SPKG_DATA_DIR");
-    if (data && data[0] == '/') {
-        const std::string command = sandbox_command(data);
-        if (!command.empty()) {
-            info.command = command;
-        }
-        return info;  // the sandbox may hide the network: no SSH check
+    // The spkg sandbox may hide the network: no SSH check there.
+    if (!std::getenv("SPKG_DATA_DIR")) {
+        info.ssh_off = !ssh_listening();
     }
-    info.ssh_off = !ssh_listening();
     return info;
 }
 
